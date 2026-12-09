@@ -203,7 +203,7 @@ async function planJava(
   root: string,
   proj: ProjectInfo,
   mainClass: string,
-  extra: { args?: string[]; vmArgs?: string[]; cwd?: string | null; env?: Record<string, string>; title?: string } = {},
+  extra: { args?: string[]; vmArgs?: string[]; cwd?: string | null; env?: Record<string, string>; title?: string; mainFile?: string } = {},
 ): Promise<Plan | null> {
   const env = { ...baseEnv(), ...(extra.env ?? {}) };
   const args = extra.args ?? [];
@@ -247,10 +247,15 @@ async function planJava(
   if (release && (!jdk || Number(release) > jdk.major)) release = null;
   const javac = ["-d", classes, "-g", "-encoding", enc2, "-cp", libs.join(";")];
   if (release) javac.push("--release", release);
+  // Running one file: compile only it, and let javac pull in the classes it uses from the source
+  // folders. A broken file this program never uses no longer stops it, and errors are about this file.
+  const sources = extra.mainFile
+    ? ["-sourcepath", (srcDirs.length ? srcDirs : proj.java_src_dirs).concat(dirname(extra.mainFile)).join(";"), "-implicit:class", extra.mainFile]
+    : ["@" + argfile];
   return {
     title,
     steps: [
-      { program: "javac", cwd: root, env, args: [...javac, "@" + argfile] },
+      { program: "javac", cwd: root, env, args: [...javac, ...sources] },
       { program: "java", cwd, env, args: [...enc, ...vmArgs, "-cp", [classes, ...resources, ...libs].join(";"), mainClass, ...args] },
     ],
   };
@@ -353,7 +358,7 @@ export async function planRun(file: string | null, opts: { mainClass?: MainClass
     const main = opts.mainClass ?? (await pickJavaMain(file, proj));
     if (!main) return null;
     if (isConfig(main)) return planConfig(main);
-    return planJava(root, proj, main.class_name);
+    return planJava(root, proj, main.class_name, { mainFile: main.path || file || undefined });
   }
   if (!file) {
     // No file open: offer the imported run configurations.

@@ -8,6 +8,7 @@ mod lsp;
 mod minecraft;
 mod update;
 mod ai;
+mod mcp;
 mod project;
 mod pty;
 mod runner;
@@ -106,6 +107,12 @@ pub fn run() {
             update::update_check,
             update::update_install,
             ai::ai_http,
+            mcp::mcp_connect,
+            mcp::mcp_call,
+            mcp::mcp_disconnect,
+            mcp::mcp_server_start,
+            mcp::mcp_server_stop,
+            mcp::mcp_server_reply,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {

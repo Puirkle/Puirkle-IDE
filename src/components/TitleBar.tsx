@@ -114,6 +114,7 @@ function menus(recent: string[]): { title: string; items: Item[] }[] {
       { label: "Fix Code", cmd: "ai.fix" },
       { label: "Suggest Code Here", cmd: "ai.suggest" },
       "-",
+      { label: "Open AI Chat", cmd: "ai.chat" },
       { label: "Autocomplete On/Off", cmd: "ai.toggleInline" },
       { label: "Connect AI (API Key / Model)…", cmd: "ai.settings" },
     ] },
@@ -211,7 +212,7 @@ export function TitleBar() {
                         else it.run?.();
                       }}
                     >
-                      <span>{it.label}</span>
+                      <span title={it.label}>{it.label}</span>
                       <span className="menu-key">{it.key ?? (it.cmd ? prettyKey(keysFor(commands.find((c) => c.id === it.cmd)!)[0]) : "")}</span>
                     </button>
                   ),

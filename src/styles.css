@@ -583,15 +583,28 @@ body.panel-max .canvas-col > .sash-h {
 }
 .menu-dropdown.wide {
   display: grid;
-  grid-template-columns: repeat(4, minmax(200px, 1fr));
-  gap: 4px 8px;
-  min-width: 860px;
-  padding: 10px;
+  grid-template-columns: repeat(4, minmax(250px, 1fr));
+  gap: 14px 12px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 72px);
+  overflow-y: auto;
+  padding: 14px;
+}
+.menu-dropdown.wide .menu-group {
+  min-width: 0;
+}
+/* the second row of groups (Go, Run, AI, Terminal) gets a divider above it */
+.menu-dropdown.wide .menu-group:nth-child(n + 5) {
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
 }
 .menu-group h4 {
-  margin: 4px 8px 4px;
-  font-size: 12px;
+  margin: 0 8px 6px;
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--fg-muted);
 }
 .context-menu {
@@ -609,8 +622,8 @@ body.panel-max .canvas-col > .sash-h {
   justify-content: space-between;
   gap: 24px;
   width: 100%;
-  height: 28px;
-  padding: 0 8px;
+  min-height: 28px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -630,9 +643,22 @@ body.panel-max .canvas-col > .sash-h {
   opacity: 0.45;
   cursor: default;
 }
+.menu-item > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .menu-key {
+  flex-shrink: 0;
   color: var(--fg-muted);
   font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.menu-item:hover .menu-key,
+.menu-item:focus-visible .menu-key {
+  color: var(--fg);
 }
 .menu-sep {
   height: 1px;
@@ -1517,3 +1543,29 @@ textarea {
   cursor: pointer;
 }
 .explain-loc:hover { text-decoration: underline; }
+
+/* ---------- editor right-click menu ----------
+   Monaco draws it inside a shadow root next to the editor, outside the element that carries the
+   theme's --vscode-* colours, so it came out transparent. Feed it the app's own tokens. */
+.shadow-root-host {
+  --vscode-menu-background: var(--bg-menu);
+  --vscode-menu-foreground: var(--fg);
+  --vscode-menu-border: var(--hair);
+  --vscode-menu-separatorBackground: var(--hair);
+  --vscode-menu-selectionBackground: var(--accent-soft);
+  --vscode-menu-selectionForeground: var(--fg);
+  --vscode-menu-selectionBorder: transparent;
+  --vscode-disabledForeground: var(--fg-muted);
+  --vscode-descriptionForeground: var(--fg-muted);
+  --vscode-widget-shadow: rgba(0, 0, 0, 0.45);
+  --vscode-shadow-lg: var(--shadow);
+  --vscode-cornerRadius-large: 10px;
+  --vscode-cornerRadius-medium: 6px;
+  --vscode-strokeThickness: 1px;
+  --vscode-fontSize-label2: 13px;
+  --vscode-fontWeight-regular: 400;
+  --vscode-scrollbarSlider-background: rgba(163, 156, 145, 0.28);
+  --vscode-scrollbarSlider-hoverBackground: rgba(163, 156, 145, 0.44);
+  --vscode-scrollbarSlider-activeBackground: rgba(163, 156, 145, 0.56);
+  --vscode-scrollbar-shadow: transparent;
+}

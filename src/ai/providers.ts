@@ -174,3 +174,149 @@ export async function listModels(c: AiConfig): Promise<string[]> {
   }
   return [];
 }
+
+// ---------------------------------------------------------------------------------- chat + tools
+
+export interface ChatTool {
+  name: string;
+  description: string;
+  inputSchema: { type: "object"; properties?: Record<string, unknown>; required?: string[] };
+}
+export interface ToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+export type ChatMsg =
+  | { role: "user"; text: string }
+  | { role: "assistant"; text: string; calls: ToolCall[]; raw?: unknown; provider?: string }
+  | { role: "tool"; results: { id: string; name: string; text: string; isError?: boolean }[] };
+
+export interface ChatReply {
+  text: string;
+  calls: ToolCall[];
+  raw?: unknown;
+  provider: string;
+}
+
+const parseArgs = (a: unknown): Record<string, unknown> => {
+  if (a && typeof a === "object") return a as Record<string, unknown>;
+  try {
+    return JSON.parse(String(a || "{}"));
+  } catch {
+    return {};
+  }
+};
+
+/** One model turn of a chat that may call tools. */
+export async function chatOnce(system: string, history: ChatMsg[], tools: ChatTool[]): Promise<ChatReply> {
+  const c = getAiConfig();
+  const model = modelFor(c, false);
+  if (!model) throw new Error("Choose a model in Settings → AI Assistant");
+  setAiStatus({ busy: 1 });
+  try {
+    const r = await chatRaw(c, model, system, history, tools);
+    setAiStatus({ busy: 0, error: null });
+    return r;
+  } catch (e) {
+    setAiStatus({ busy: 0, error: String((e as Error)?.message ?? e) });
+    throw e;
+  }
+}
+
+async function chatRaw(c: AiConfig, model: string, system: string, history: ChatMsg[], tools: ChatTool[]): Promise<ChatReply> {
+  if (c.provider === "anthropic") {
+    if (!c.apiKey.anthropic) throw new Error("Add your Anthropic API key in Settings → AI Assistant");
+    const messages: Anthropic.MessageParam[] = history.map((m): Anthropic.MessageParam => {
+      if (m.role === "user") return { role: "user", content: m.text };
+      if (m.role === "tool")
+        return { role: "user", content: m.results.map((r) => ({ type: "tool_result" as const, tool_use_id: r.id, content: r.text, is_error: !!r.isError })) };
+      // Send Claude's own reply back unchanged (it carries thinking blocks that must stay with tool calls).
+      if (m.provider === "anthropic" && m.raw) return { role: "assistant", content: m.raw as Anthropic.ContentBlockParam[] };
+      return {
+        role: "assistant",
+        content: [
+          ...(m.text ? [{ type: "text" as const, text: m.text }] : []),
+          ...m.calls.map((t) => ({ type: "tool_use" as const, id: t.id, name: t.name, input: t.args })),
+        ],
+      };
+    });
+    const res = await anthropic(c.apiKey.anthropic).messages.create({
+      model,
+      max_tokens: 16000,
+      system,
+      messages,
+      ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Tool.InputSchema })) } : {}),
+    });
+    if (res.stop_reason === "refusal") throw new Error("The model declined this request");
+    const text = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    const calls = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use").map((b) => ({ id: b.id, name: b.name, args: parseArgs(b.input) }));
+    return { text: res.stop_reason === "max_tokens" ? text + "\n\n(The reply was cut off: it hit the length limit.)" : text, calls, raw: res.content, provider: "anthropic" };
+  }
+
+  if (c.provider === "openai") {
+    const messages: unknown[] = [{ role: "system", content: system }];
+    for (const m of history) {
+      if (m.role === "user") messages.push({ role: "user", content: m.text });
+      else if (m.role === "tool") for (const r of m.results) messages.push({ role: "tool", tool_call_id: r.id, content: r.text });
+      else
+        messages.push({
+          role: "assistant",
+          content: m.text || null,
+          ...(m.calls.length ? { tool_calls: m.calls.map((t) => ({ id: t.id, type: "function", function: { name: t.name, arguments: JSON.stringify(t.args) } })) } : {}),
+        });
+    }
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (c.apiKey.openai) headers.authorization = `Bearer ${c.apiKey.openai}`;
+    const r = await http(c.baseUrl.openai.replace(/\/+$/, "") + "/chat/completions", {
+      headers,
+      timeoutSecs: 300,
+      body: JSON.stringify({
+        model,
+        messages,
+        max_tokens: 8000,
+        temperature: 0.2,
+        stream: false,
+        ...(tools.length ? { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {}),
+      }),
+    });
+    if (r.status >= 400) throw new Error(errorText(r.status, r.body));
+    const msg = JSON.parse(r.body)?.choices?.[0]?.message ?? {};
+    const calls = (msg.tool_calls ?? []).map((t: { id?: string; function: { name: string; arguments: unknown } }, i: number) => ({
+      id: t.id || `call_${Date.now()}_${i}`,
+      name: t.function.name,
+      args: parseArgs(t.function.arguments),
+    }));
+    return { text: typeof msg.content === "string" ? msg.content : "", calls, provider: "openai" };
+  }
+
+  // Ollama
+  const messages: unknown[] = [{ role: "system", content: system }];
+  for (const m of history) {
+    if (m.role === "user") messages.push({ role: "user", content: m.text });
+    else if (m.role === "tool") for (const r of m.results) messages.push({ role: "tool", content: r.text, tool_name: r.name });
+    else messages.push({ role: "assistant", content: m.text, ...(m.calls.length ? { tool_calls: m.calls.map((t) => ({ function: { name: t.name, arguments: t.args } })) } : {}) });
+  }
+  const r = await http(c.baseUrl.ollama.replace(/\/+$/, "") + "/api/chat", {
+    headers: { "content-type": "application/json" },
+    timeoutSecs: 600,
+    body: JSON.stringify({
+      model,
+      stream: false,
+      messages,
+      options: { temperature: 0.2, num_predict: 4096 },
+      ...(tools.length ? { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {}),
+    }),
+  });
+  if (r.status >= 400) {
+    if (tools.length && /does not support tools/i.test(r.body)) return chatRaw(c, model, system, history, []);
+    throw new Error(errorText(r.status, r.body));
+  }
+  const msg = JSON.parse(r.body)?.message ?? {};
+  const calls = (msg.tool_calls ?? []).map((t: { function: { name: string; arguments: unknown } }, i: number) => ({
+    id: `call_${Date.now()}_${i}`,
+    name: t.function.name,
+    args: parseArgs(t.function.arguments),
+  }));
+  return { text: msg.content ?? "", calls, provider: "ollama" };
+}

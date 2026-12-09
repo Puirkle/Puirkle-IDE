@@ -4,3 +4,4 @@ import "./python";
 import "./web";
 import "./native";
 import "./general";
+import "../ai/ChatPanel";

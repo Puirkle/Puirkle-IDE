@@ -3,12 +3,20 @@ import { useEffect, useState } from "react";
 import { useStore, setState } from "../store";
 import { getTool, useEdition } from "../editions";
 import { refitTerminals } from "../terminals";
+import { useAiConfig } from "../ai/config";
+
+/** The edition's tools, plus AI Chat once an AI is connected. */
+function useBeltTools(): string[] {
+  const edition = useEdition();
+  const ai = useAiConfig();
+  return ai.enabled ? ["ai.chat", ...edition.tools] : edition.tools;
+}
 import "./toolstrip.css";
 
 export function ToolStrip() {
   const edition = useEdition();
   const open = useStore((s) => s.rightTool);
-  const tools = edition.tools.map(getTool).filter(Boolean);
+  const tools = useBeltTools().map(getTool).filter(Boolean);
   if (!tools.length) return null;
   return (
     <nav className="belt right" aria-label={`${edition.short} tools`}>

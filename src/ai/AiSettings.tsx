@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ANTHROPIC_MODELS, OPENAI_PRESETS, aiReady, setAiConfig, useAiConfig, type AiProvider } from "./config";
 import { ask, listModels } from "./providers";
 import { t } from "../i18n";
+import { McpSettings } from "./McpSettings";
 
 const PROVIDERS: { id: AiProvider; label: string; desc: string }[] = [
   { id: "ollama", label: t("settings.ai.provider.ollama"), desc: t("settings.ai.provider.ollama.desc") },
@@ -166,6 +167,7 @@ export function AiSettings({ query }: { query: string }) {
           {!aiReady({ ...c, enabled: true }) && <span className="setting-desc">{p !== "ollama" ? t("settings.ai.needModelKey") : t("settings.ai.needModel")}</span>}
         </div>
       </div>
+      <McpSettings />
     </section>
   );
 }

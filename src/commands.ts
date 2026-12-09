@@ -260,6 +260,7 @@ export const commands: Command[] = [
   { id: "ai.edit", title: "Generate or Edit Code with AI", category: "AI", keys: ["ctrl+i"], run: () => import("./ai/inline").then((m) => m.runAiAction("puirkle.ai.edit", getEditor())) },
   { id: "ai.fix", title: "Fix Code with AI", category: "AI", keys: ["ctrl+shift+i"], run: () => import("./ai/inline").then((m) => m.runAiAction("puirkle.ai.fixFile", getEditor())) },
   { id: "ai.suggest", title: "AI: Suggest Code Here", category: "AI", keys: ["alt+\\"], run: () => import("./ai/inline").then((m) => m.runAiAction("puirkle.ai.suggest", getEditor())) },
+  { id: "ai.chat", title: "AI: Open Chat", category: "AI", keys: ["ctrl+alt+i"], run: () => import("./ai/config").then((m) => { if (!m.getAiConfig().enabled) window.dispatchEvent(new Event("puirkle:open-ai-settings")); else setState({ rightTool: "ai.chat" }); }) },
   { id: "ai.toggleInline", title: "AI: Turn Autocomplete On/Off", category: "AI", run: () => import("./ai/config").then((m) => { const on = !m.getAiConfig().inline; m.setAiConfig({ inline: on }); toast("info", on ? "AI autocomplete is on." : "AI autocomplete is off."); }) },
   { id: "ai.settings", title: "Connect AI (API Key / Model)…", category: "AI", run: () => window.dispatchEvent(new CustomEvent("puirkle:open-ai-settings")) },
   { id: "help.checkUpdates", title: "Check for Updates", category: "Help", run: () => import("./updater").then((m) => m.checkForUpdates(true)) },

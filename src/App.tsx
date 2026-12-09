@@ -81,6 +81,7 @@ export function App() {
     registerAbbreviations();
     startLiveConfig();
     registerAi();
+    void import("./ai/mcp").then((m) => m.startMcp());
     window.addEventListener("puirkle:open-ai-settings", async () => {
       await openFile(SETTINGS_TAB);
       setTimeout(() => document.getElementById("ai-settings")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);

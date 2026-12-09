@@ -17,7 +17,7 @@ pub struct HttpResult {
 }
 
 /// Quote a value for a curl config file.
-fn q(s: &str) -> String {
+pub(crate) fn q(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {
@@ -34,7 +34,7 @@ fn q(s: &str) -> String {
     out
 }
 
-fn curl() -> String {
+pub(crate) fn curl() -> String {
     #[cfg(windows)]
     {
         let sys = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
