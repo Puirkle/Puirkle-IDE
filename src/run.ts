@@ -342,6 +342,12 @@ export async function planRun(file: string | null, opts: { mainClass?: MainClass
 
   const p0 = getState().project;
   const javaProject = p0?.kinds.some((k) => k === "maven" || k === "gradle") || (p0?.java_src_dirs.length && javaConfigs(p0).length > 0);
+  // Minecraft mods and plugins: Run Client / Run Server / Build instead of a main class.
+  if (p0?.kinds.includes("gradle") && (lang === "java" || !file || lang === "json")) {
+    const { detectMc, planMc } = await import("./minecraft");
+    const mc = await detectMc(root);
+    if (mc) return planMc(root, (await currentProject(root)).gradle, mc);
+  }
   if (lang === "java" || (!file && javaProject)) {
     const proj = await currentProject(root);
     const main = opts.mainClass ?? (await pickJavaMain(file, proj));
@@ -486,6 +492,13 @@ async function execute(plan: Plan | null) {
   } catch (e) {
     toast("error", String(e));
   }
+}
+
+/** Run a list of steps (Ctrl+Shift+B build, tasks) in the Output panel. */
+export async function runSteps(title: string, steps: Step[]) {
+  await wire();
+  await saveAll();
+  await execute({ title, steps });
 }
 
 export async function runFile(file: string | null, opts: { mainClass?: MainClass } = {}) {

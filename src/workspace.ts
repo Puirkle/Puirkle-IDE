@@ -246,6 +246,9 @@ function releaseDoc(id: string) {
   doc.model.dispose();
 }
 
+/** Recently closed tabs, newest last, for Reopen Closed Editor (Ctrl+Shift+T). */
+export const closedTabs: string[] = [];
+
 export async function closeTab(id: string, force = false): Promise<boolean> {
   const tab = getState().tabs.find((t) => t.id === id);
   if (!tab) return true;
@@ -262,6 +265,12 @@ export async function closeTab(id: string, force = false): Promise<boolean> {
     return { tabs, active };
   });
   releaseDoc(id);
+  if (!isSpecial(id)) {
+    const i = closedTabs.indexOf(id);
+    if (i >= 0) closedTabs.splice(i, 1);
+    closedTabs.push(id);
+    if (closedTabs.length > 30) closedTabs.shift();
+  }
   const { active } = getState();
   if (active && !isSpecial(active)) showDoc(active);
   return true;

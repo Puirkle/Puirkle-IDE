@@ -7,7 +7,7 @@ import { getState, subscribe, toast, updateSettings } from "../store";
 import { setImportedKeymap } from "../commands";
 import { quickPick } from "../dialogs";
 import { t } from "../i18n";
-import { extensionFileLanguages, languageForPath, monaco } from "../monacoSetup";
+import { DEFAULT_BRACKETS, extensionFileLanguages, languageForPath, monaco } from "../monacoSetup";
 import { finishVsTheme, mergeThemes, tmThemeToVs, vsToMonaco, type VsTheme } from "./themes";
 import { parseVsSnippets, type Snippet } from "./snippetFiles";
 import { parseJsonc } from "./xml";
@@ -385,6 +385,7 @@ async function loadLanguages(exts: ExtInfo[], everywhere: boolean) {
       const isNew = !BUILTIN_LANGUAGES.has(lang.id);
       for (const e of lang.extensions ?? []) if (isNew || everywhere) extensionFileLanguages.set(e.toLowerCase(), lang.id);
       for (const f of lang.filenames ?? []) if (isNew || everywhere) extensionFileLanguages.set(f.toLowerCase(), lang.id);
+      if (!lang.configuration && isNew) disposables.push(monaco.languages.setLanguageConfiguration(lang.id, DEFAULT_BRACKETS));
       if (lang.configuration && (isNew || everywhere)) {
         try {
           const conf = toLanguageConfiguration(parseJsonc(await api.extReadFile(ext.id, resolveRel(lang.configuration))));
@@ -404,7 +405,10 @@ async function loadLanguages(exts: ExtInfo[], everywhere: boolean) {
   const set = new GrammarSet(grammarSources);
   for (const [lang, scope] of languageGrammar) {
     if (lang === "plaintext" || (BUILTIN_LANGUAGES.has(lang) && !everywhere)) continue;
-    if (!monaco.languages.getLanguages().some((l) => l.id === lang)) monaco.languages.register({ id: lang });
+    if (!monaco.languages.getLanguages().some((l) => l.id === lang)) {
+      monaco.languages.register({ id: lang });
+      disposables.push(monaco.languages.setLanguageConfiguration(lang, DEFAULT_BRACKETS));
+    }
     const provider = await set.tokensProvider(scope).catch(() => null);
     if (provider) applyOverBuiltin(lang, () => disposables.push(monaco.languages.setTokensProvider(lang, provider)));
   }

@@ -17,7 +17,7 @@ pub struct Runtime {
 }
 
 pub const RUNTIMES: &[Runtime] = &[
-    Runtime { id: "jdk", name: "Java JDK 21", programs: &["javac", "java", "jar", "javap"] },
+    Runtime { id: "jdk", name: "Java JDK 25", programs: &["javac", "java", "jar", "javap"] },
     Runtime { id: "node", name: "Node.js", programs: &["node", "npm", "npx"] },
     Runtime { id: "python", name: "Python 3", programs: &["python", "python3", "pip", "pip3"] },
     Runtime { id: "go", name: "Go", programs: &["go", "gofmt"] },
@@ -90,7 +90,7 @@ fn emit(app: &tauri::AppHandle, id: &str, line: &str, done: bool, ok: bool) {
     let _ = app.emit("runtime-install", InstallEvent { id: id.into(), line: line.into(), done, ok });
 }
 
-fn sys(exe: &str) -> String {
+pub(crate) fn sys(exe: &str) -> String {
     if !cfg!(windows) {
         return exe.into();
     }
@@ -99,7 +99,7 @@ fn sys(exe: &str) -> String {
     if p.is_file() { p.display().to_string() } else { exe.into() }
 }
 
-fn run(program: &str, args: &[&str]) -> Result<String, String> {
+pub(crate) fn run(program: &str, args: &[&str]) -> Result<String, String> {
     let out = hidden_command(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -111,20 +111,20 @@ fn run(program: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn fetch_text(url: &str) -> Result<String, String> {
+pub(crate) fn fetch_text(url: &str) -> Result<String, String> {
     run(&sys("curl"), &["-L", "--fail", "-sS", "-H", "Accept: application/vnd.github+json", url])
 }
 
-fn fetch_json(url: &str) -> Result<Value, String> {
+pub(crate) fn fetch_json(url: &str) -> Result<Value, String> {
     serde_json::from_str(&fetch_text(url)?).map_err(|e| format!("{url}: {e}"))
 }
 
-fn download(url: &str, dest: &Path) -> Result<(), String> {
+pub(crate) fn download(url: &str, dest: &Path) -> Result<(), String> {
     run(&sys("curl"), &["-L", "--fail", "-sS", "--retry", "3", "-o", &dest.display().to_string(), url]).map(|_| ())
 }
 
 /// The newest GitHub release asset whose name matches.
-fn github_asset(repo: &str, pick: impl Fn(&str) -> bool) -> Result<String, String> {
+pub(crate) fn github_asset(repo: &str, pick: impl Fn(&str) -> bool) -> Result<String, String> {
     let rel = fetch_json(&format!("https://api.github.com/repos/{repo}/releases/latest"))?;
     rel["assets"]
         .as_array()
@@ -161,7 +161,7 @@ fn source(id: &str) -> Result<Source, String> {
             let (o, ext) = match os() { "windows" => ("windows", "zip"), "mac" => ("mac", "tar.gz"), _ => ("linux", "tar.gz") };
             let a = if arm() { "aarch64" } else { "x64" };
             let _ = ext;
-            Source::Archive(format!("https://api.adoptium.net/v3/binary/latest/21/ga/{o}/{a}/jdk/hotspot/normal/eclipse"))
+            Source::Archive(format!("https://api.adoptium.net/v3/binary/latest/25/ga/{o}/{a}/jdk/hotspot/normal/eclipse"))
         }
         "node" => {
             let index = fetch_json("https://nodejs.org/dist/index.json")?;
@@ -320,7 +320,7 @@ fn source(id: &str) -> Result<Source, String> {
 }
 
 /// Move the content of `staging` into `target`; an archive with one top folder is flattened.
-fn place(staging: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn place(staging: &Path, target: &Path) -> Result<(), String> {
     let entries: Vec<PathBuf> = std::fs::read_dir(staging).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).collect();
     let src = if entries.len() == 1 && entries[0].is_dir() { entries[0].clone() } else { staging.to_path_buf() };
     if target.exists() {
@@ -329,7 +329,26 @@ fn place(staging: &Path, target: &Path) -> Result<(), String> {
     if let Some(p) = target.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
-    std::fs::rename(&src, target).map_err(|e| e.to_string())
+    // A move only works on the same drive; across drives (C: downloads, D: projects) copy instead.
+    if std::fs::rename(&src, target).is_ok() {
+        return Ok(());
+    }
+    copy_dir(&src, target)?;
+    let _ = std::fs::remove_dir_all(&src);
+    Ok(())
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    for e in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
+        let (from, to) = (e.path(), dst.join(e.file_name()));
+        if from.is_dir() {
+            copy_dir(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn install_blocking(app: &tauri::AppHandle, rt: &Runtime) -> Result<(), String> {
@@ -481,7 +500,21 @@ pub async fn runtime_install(app: tauri::AppHandle, id: String) -> Result<(), St
     // An explicit install puts the IDE's own copy in place, even if another one exists.
     tauri::async_runtime::spawn_blocking(move || {
         let ours = runtimes_dir().join(rt.id);
-        let has_ours = crate::util::find_tool(rt.programs[0]).map(|p| p.starts_with(&ours)).unwrap_or(false);
+        let mut has_ours = crate::util::find_tool_in(
+            rt.programs[0],
+            &std::env::join_paths(bin_dirs().into_iter().filter(|d| d.starts_with(&ours))).unwrap_or_default().to_string_lossy(),
+        )
+        .is_some();
+        // An older JDK of ours (21) is replaced: Minecraft 26 and newer need Java 25.
+        if rt.id == "jdk" && has_ours {
+            let release = std::fs::read_to_string(ours.join("release")).unwrap_or_default();
+            let major = release
+                .lines()
+                .find_map(|l| l.strip_prefix("JAVA_VERSION="))
+                .and_then(|v| v.trim_matches('"').split('.').next().and_then(|m| m.parse::<u32>().ok()))
+                .unwrap_or(0);
+            has_ours = major >= 25;
+        }
         if has_ours {
             return Ok(());
         }

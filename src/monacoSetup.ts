@@ -309,6 +309,33 @@ borrowColours("vue", [".vue"], "Vue", () => import("monaco-editor/languages/defi
 // @ts-ignore Monaco ships no type declarations for its language definitions.
 borrowColours("sass", [".sass"], "Sass", () => import("monaco-editor/languages/definitions/scss/scss"));
 
+/** Brackets and quotes for languages that come without their own rules (extension grammars without a
+ *  language-configuration.json, plain text), so ( [ { " ' ` close themselves everywhere. */
+export const DEFAULT_BRACKETS: monaco.languages.LanguageConfiguration = {
+  brackets: [["{", "}"], ["[", "]"], ["(", ")"]],
+  autoClosingPairs: [
+    { open: "{", close: "}" },
+    { open: "[", close: "]" },
+    { open: "(", close: ")" },
+    { open: '"', close: '"', notIn: ["string"] },
+    { open: "'", close: "'", notIn: ["string", "comment"] },
+    { open: "`", close: "`", notIn: ["string", "comment"] },
+  ],
+  surroundingPairs: [
+    { open: "{", close: "}" },
+    { open: "[", close: "]" },
+    { open: "(", close: ")" },
+    { open: '"', close: '"' },
+    { open: "'", close: "'" },
+    { open: "`", close: "`" },
+  ],
+};
+// Prose has apostrophes, so plain text only pairs brackets and double quotes.
+monaco.languages.setLanguageConfiguration("plaintext", {
+  brackets: DEFAULT_BRACKETS.brackets,
+  autoClosingPairs: DEFAULT_BRACKETS.autoClosingPairs!.slice(0, 4),
+  surroundingPairs: DEFAULT_BRACKETS.surroundingPairs!.slice(0, 4),
+});
 /** File names / extensions (".toml", "justfile") claimed by installed extensions; they win over the
  *  defaults below. Filled by src/extensions/manager.ts. */
 export const extensionFileLanguages = new Map<string, string>();
@@ -353,3 +380,21 @@ export function lspLanguageId(monacoLang: string, path: string): string {
 }
 
 export { monaco };
+
+// F2 works in every file: when no language server offers a rename, rename the word everywhere it
+// appears in this file (whole word, same case). A language server's rename, when there is one, wins.
+monaco.languages.registerRenameProvider("*", {
+  resolveRenameLocation(model, position) {
+    const w = model.getWordAtPosition(position);
+    if (!w) return { range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column), text: "", rejectReason: "Put the cursor on a name to rename it." };
+    return { range: new monaco.Range(position.lineNumber, w.startColumn, position.lineNumber, w.endColumn), text: w.word };
+  },
+  provideRenameEdits(model, position, newName) {
+    const w = model.getWordAtPosition(position);
+    if (!w) return { edits: [], rejectReason: "Put the cursor on a name to rename it." };
+    const matches = model.findMatches(w.word, false, false, true, "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/? \t", false);
+    return {
+      edits: matches.map((m) => ({ resource: model.uri, versionId: model.getVersionId(), textEdit: { range: m.range, text: newName } })),
+    };
+  },
+});

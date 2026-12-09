@@ -80,6 +80,7 @@ export function App() {
     registerAbbreviations();
     startLiveConfig();
     void loadExtensions();
+    void import("./updater").then((m) => m.startUpdateCheck());
     (async () => {
       const jdks = await api.detectJdks().catch(() => []);
       setState({ jdks });

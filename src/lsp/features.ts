@@ -93,6 +93,13 @@ export function registerFeatures(c: LspClient): monaco.IDisposable[] {
                 else if (te?.insert) range = { insert: toRange(te.insert), replace: toRange(te.replace) };
                 else if (defaults.editRange?.insert) range = { insert: toRange(defaults.editRange.insert), replace: toRange(defaults.editRange.replace) };
                 const fmt = it.insertTextFormat ?? defaults.insertTextFormat;
+                let insertText: string = te?.newText ?? it.insertText ?? it.label;
+                let asSnippet = fmt === 2;
+                // Functions and methods come with () and the cursor inside, like VS Code.
+                if (addCallParens(it.kind, insertText, model, position, word.startColumn)) {
+                  insertText = (asSnippet ? insertText : insertText.replace(/[$}\\]/g, "\\$&")) + "($0)";
+                  asSnippet = true;
+                }
                 const label = it.labelDetails ? { label: it.label, detail: it.labelDetails.detail, description: it.labelDetails.description } : it.label;
                 const s: monaco.languages.CompletionItem & { __lsp?: any } = {
                   label,
@@ -102,13 +109,17 @@ export function registerFeatures(c: LspClient): monaco.IDisposable[] {
                   sortText: it.sortText,
                   filterText: it.filterText,
                   preselect: it.preselect,
-                  insertText: te?.newText ?? it.insertText ?? it.label,
-                  insertTextRules: fmt === 2 ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined,
+                  insertText,
+                  insertTextRules: asSnippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined,
                   range,
                   commitCharacters: it.commitCharacters ?? defaults.commitCharacters,
                   tags: it.deprecated || it.tags?.includes(1) ? [monaco.languages.CompletionItemTag.Deprecated] : undefined,
                   additionalTextEdits: it.additionalTextEdits?.map((e: any) => ({ range: toRange(e.range), text: e.newText })),
-                  command: it.command && ["editor.action.triggerParameterHints", "editor.action.triggerSuggest"].includes(it.command.command) ? { id: it.command.command, title: it.command.title } : undefined,
+                  command: it.command && ["editor.action.triggerParameterHints", "editor.action.triggerSuggest"].includes(it.command.command)
+                    ? { id: it.command.command, title: it.command.title }
+                    : insertText.endsWith("($0)")
+                      ? { id: "editor.action.triggerParameterHints", title: "" }
+                      : undefined,
                 };
                 s.__lsp = it;
                 return s;
@@ -391,4 +402,19 @@ export function registerFeatures(c: LspClient): monaco.IDisposable[] {
     }
   }
   return d;
+}
+
+/** LSP Method (2), Function (3) and Constructor (4) completions get "()" unless the text already
+ *  has a call, the next character is "(", or it's an import or a Java method reference (a::b). */
+function addCallParens(kind: number | undefined, text: string, model: monaco.editor.ITextModel, position: monaco.Position, wordStart: number): boolean {
+  if (kind !== 2 && kind !== 3 && kind !== 4) return false;
+  if (/[(\s]/.test(text) || text.includes("$")) return false;
+  const line = model.getLineContent(position.lineNumber);
+  const after = line.slice(position.column - 1).trimStart();
+  if (after.startsWith("(")) return false;
+  const before = line.slice(0, wordStart - 1);
+  if (/::\s*$/.test(before)) return false;
+  if (/^\s*(import|from|using|#include|require|use|export\s*\{|package)\b/.test(line)) return false;
+  if (/\b(def|function|fn|func|fun|void|sub)\s+$/.test(before)) return false; // declaring, not calling
+  return true;
 }

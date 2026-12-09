@@ -7,6 +7,7 @@ import { closeAll, openFile, onDiskChange, WELCOME_TAB } from "./workspace";
 import { inputBox, quickPick } from "./dialogs";
 import { detectEdition, currentEdition } from "./editions";
 import { t as tr } from "./i18n";
+import { MC_TEMPLATES, newMcProject } from "./minecraft";
 
 let fsWired = false;
 /** Folders whose "imported from …" summary was already shown this session. */
@@ -342,6 +343,7 @@ const TEMPLATES = [
   { label: "SQL (SQLite)", description: "main.sql with a sample table", icon: "database", value: "sql" },
   { label: "R", description: "main.R", icon: "graph", value: "r" },
   { label: "Swift", description: "main.swift", icon: "symbol-function", value: "swift" },
+  ...MC_TEMPLATES,
 ];
 
 export async function newProject() {
@@ -363,6 +365,17 @@ export async function newProject() {
   }
   const parent = (await open({ directory: true, multiple: false, title: "Choose where to create the project" })) as string | null;
   if (!parent) return;
+  if (String(t.value).startsWith("mc-")) {
+    try {
+      const r = await newMcProject(t.value as string, name.trim(), parent);
+      if (!r) return;
+      await openFolder(r.dir);
+      await openFile(join(r.dir, r.mainFile));
+    } catch (e) {
+      toast("error", String(e));
+    }
+    return;
+  }
   try {
     const dir = await api.newProject(parent, name.trim(), t.value as string, pkg);
     await openFolder(dir);

@@ -196,8 +196,8 @@ export const commands: Command[] = [
   { id: "code.blockComment", title: "Toggle Block Comment", category: "Edit", keys: ["shift+alt+a"], eclipse: ["ctrl+shift+/"], run: editorAction("editor.action.blockComment") },
   { id: "code.deleteLine", title: "Delete Line", category: "Edit", keys: ["ctrl+shift+k"], eclipse: ["ctrl+d"], run: editorAction("editor.action.deleteLines") },
   { id: "code.duplicateLine", title: "Duplicate Line", category: "Edit", keys: ["shift+alt+down"], eclipse: ["ctrl+alt+down"], run: editorAction("editor.action.copyLinesDownAction") },
-  { id: "code.moveLineUp", title: "Move Line Up", category: "Edit", keys: [], run: editorAction("editor.action.moveLinesUpAction") },
-  { id: "code.moveLineDown", title: "Move Line Down", category: "Edit", keys: [], run: editorAction("editor.action.moveLinesDownAction") },
+  { id: "code.moveLineUp", title: "Move Line Up", category: "Edit", keys: ["alt+up"], run: editorAction("editor.action.moveLinesUpAction") },
+  { id: "code.moveLineDown", title: "Move Line Down", category: "Edit", keys: ["alt+down"], run: editorAction("editor.action.moveLinesDownAction") },
   { id: "edit.find", title: "Find", category: "Edit", keys: [], run: editorAction("actions.find") },
   { id: "edit.replace", title: "Replace", category: "Edit", keys: [], run: editorAction("editor.action.startFindReplaceAction") },
   { id: "code.upper", title: "Transform to Uppercase", category: "Edit", keys: [], eclipse: ["ctrl+shift+x"], run: editorAction("editor.action.transformToUppercase") },
@@ -253,7 +253,13 @@ export const commands: Command[] = [
   // Language servers
   { id: "lsp.restartActive", title: "Restart Language Server for Current File", category: "Language", run: () => { const m = activeModel(); const s = m && lsp.serverForLanguage(m.getLanguageId()); if (s) lsp.restart(s.id); } },
   { id: "java.cleanWorkspace", title: "Java: Clean Language Server Workspace", category: "Java", run: () => { lsp.restart("jdtls"); } },
-  { id: "window.reload", title: "Reload Window", category: "Developer", keys: ["ctrl+r"], eclipse: [], run: () => location.reload() },
+  { id: "window.reload", title: "Reload Window", category: "Developer", keys: ["ctrl+shift+f5"], eclipse: [], run: () => location.reload() },
+  { id: "file.openRecent", title: "Open Recent Folder", category: "File", keys: ["ctrl+r"], eclipse: [], run: openRecent },
+  { id: "file.reopenClosed", title: "Reopen Closed Editor", category: "File", keys: ["ctrl+shift+t"], run: reopenClosed },
+  { id: "edit.changeLanguage", title: "Change Language Mode", category: "Edit", keys: ["ctrl+k m"], run: changeLanguage },
+  { id: "help.checkUpdates", title: "Check for Updates", category: "Help", run: () => import("./updater").then((m) => m.checkForUpdates(true)) },
+  { id: "help.shortcuts", title: "Keyboard Shortcuts", category: "Help", keys: ["ctrl+k ctrl+s"], run: () => runCommand("nav.palette") },
+  { id: "run.build", title: "Build Project", category: "Run", keys: ["ctrl+shift+b"], run: buildProject },
   { id: "window.devtools", title: "Toggle Developer Tools", category: "Developer", keys: ["ctrl+shift+i"], run: () => toast("info", tr("toast.devtools")) },
   { id: "window.close", title: "Exit", category: "File", keys: ["alt+f4"], run: () => getCurrentWindow().close() },
 ];
@@ -333,7 +339,7 @@ let chordPrefix: string | null = null;
 let chordTimer = 0;
 
 // Keys Monaco handles natively in the editor; only steal them when our keymap differs.
-const EDITOR_NATIVE = new Set(["ctrl+space", "ctrl+/", "shift+alt+a", "ctrl+shift+k", "shift+alt+down", "f12", "alt+f12", "shift+f12", "ctrl+f12", "f2", "f8", "shift+f8", "ctrl+g", "shift+alt+f", "ctrl+."]);
+const EDITOR_NATIVE = new Set(["alt+up", "alt+down", "ctrl+space", "ctrl+/", "shift+alt+a", "ctrl+shift+k", "shift+alt+down", "f12", "alt+f12", "shift+f12", "ctrl+f12", "f2", "f8", "shift+f8", "ctrl+g", "shift+alt+f", "ctrl+."]);
 
 export function installKeybindings() {
   window.addEventListener(
@@ -367,4 +373,53 @@ export function installKeybindings() {
   );
   // Make Ctrl+Click on a Java stack trace / link in Monaco etc. still work; nothing else needed.
   void monaco;
+}
+
+// ---- VS Code extras ----
+async function openRecent() {
+  const { quickPick } = await import("./dialogs");
+  const { openFolder } = await import("./project");
+  const recent = getState().recent;
+  if (!recent.length) return toast("info", "No recent folders yet.");
+  const pick = await quickPick("Open recent folder", recent.map((p) => ({ label: p.split(/[\\/]/).pop() || p, description: p, icon: "folder", value: p })));
+  if (pick) await openFolder(pick.value as string);
+}
+
+async function reopenClosed() {
+  const { closedTabs, openFile } = await import("./workspace");
+  const open = new Set(getState().tabs.map((t) => t.id));
+  while (closedTabs.length) {
+    const id = closedTabs.pop()!;
+    if (!open.has(id)) return void openFile(id);
+  }
+}
+
+async function changeLanguage() {
+  const { quickPick } = await import("./dialogs");
+  const ed = monaco.editor.getEditors().find((e) => e.hasTextFocus() || e.hasWidgetFocus()) ?? monaco.editor.getEditors()[0];
+  const model = ed?.getModel();
+  if (!model) return;
+  const langs = monaco.languages.getLanguages().map((l) => ({ label: l.aliases?.[0] ?? l.id, description: l.id, icon: "symbol-namespace", value: l.id }));
+  langs.sort((a, b) => a.label.localeCompare(b.label));
+  const pick = await quickPick(`Language for this file (now ${model.getLanguageId()})`, langs);
+  if (pick) monaco.editor.setModelLanguage(model, pick.value as string);
+}
+
+/** Ctrl+Shift+B: the project's build — Gradle/Maven build, cargo build, dotnet build, npm run build. */
+async function buildProject() {
+  const root = getState().root;
+  if (!root) return toast("info", "Open a folder first.");
+  const { api, join } = await import("./ipc");
+  const has = (f: string) => api.pathExists(join(root, f));
+  const proj = await api.detectProject(root);
+  let step: { program: string; args: string[] } | null = null;
+  if (proj.kinds.includes("gradle") && proj.gradle) step = { program: proj.gradle, args: ["--console=plain", "build"] };
+  else if (proj.kinds.includes("maven") && proj.maven) step = { program: proj.maven, args: ["-q", "package"] };
+  else if (await has("Cargo.toml")) step = { program: "cargo", args: ["build"] };
+  else if (await has("go.mod")) step = { program: "go", args: ["build", "./..."] };
+  else if (await has("package.json")) step = { program: "npm", args: ["run", "build"] };
+  else if ((await api.listDir(root)).some((e) => /\.(csproj|sln)$/i.test(e.name))) step = { program: "dotnet", args: ["build"] };
+  if (!step) return toast("info", "No build tool found in this project. Use Run (F5) instead.");
+  const { runSteps } = await import("./run");
+  await runSteps("Build", [{ ...step, cwd: root, env: {} }]);
 }

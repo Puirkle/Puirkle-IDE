@@ -116,6 +116,7 @@ function menus(recent: string[]): { title: string; items: Item[] }[] {
     { title: t("menu.help"), items: [
       { label: t("menu.help.welcome"), cmd: "view.welcome" },
       { label: t("setup.menu"), cmd: "help.languages" },
+      { label: "Check for Updates", cmd: "help.checkUpdates" },
       { label: t("menu.help.allCommands"), cmd: "nav.palette" },
       "-",
       { label: t("menu.help.keymapEclipse"), cmd: "view.keymapEclipse" },

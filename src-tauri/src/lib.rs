@@ -5,6 +5,8 @@ mod fsops;
 mod importer;
 mod jdk;
 mod lsp;
+mod minecraft;
+mod update;
 mod project;
 mod pty;
 mod runner;
@@ -99,6 +101,9 @@ pub fn run() {
             runtimes::runtime_status,
             runtimes::runtime_ensure,
             runtimes::runtime_install,
+            minecraft::mc_new_project,
+            update::update_check,
+            update::update_install,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
