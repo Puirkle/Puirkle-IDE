@@ -7,6 +7,7 @@ mod jdk;
 mod lsp;
 mod minecraft;
 mod update;
+mod ai;
 mod project;
 mod pty;
 mod runner;
@@ -104,6 +105,7 @@ pub fn run() {
             minecraft::mc_new_project,
             update::update_check,
             update::update_install,
+            ai::ai_http,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {

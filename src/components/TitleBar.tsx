@@ -109,6 +109,14 @@ function menus(recent: string[]): { title: string; items: Item[] }[] {
       "-",
       { label: t("menu.run.showView"), cmd: "view.run" },
     ] },
+    { title: "AI", items: [
+      { label: "Generate or Edit Code…", cmd: "ai.edit" },
+      { label: "Fix Code", cmd: "ai.fix" },
+      { label: "Suggest Code Here", cmd: "ai.suggest" },
+      "-",
+      { label: "Autocomplete On/Off", cmd: "ai.toggleInline" },
+      { label: "Connect AI (API Key / Model)…", cmd: "ai.settings" },
+    ] },
     { title: t("menu.terminal"), items: [
       { label: t("menu.terminal.new"), cmd: "view.newTerminal" },
       { label: t("menu.terminal.toggle"), cmd: "view.terminal" },

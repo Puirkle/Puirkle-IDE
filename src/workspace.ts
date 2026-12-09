@@ -147,6 +147,8 @@ export interface OpenOpts {
   endLine?: number;
   endCol?: number;
   preview?: boolean;
+  /** Keep keyboard focus where it is (single click in the file tree), so F2/Delete still act on the file. */
+  preserveFocus?: boolean;
 }
 
 /** Open a binary file as read-only text: javap for classes, a file list for archives, else bytes. */
@@ -164,7 +166,7 @@ export async function openBinary(path: string, opts: OpenOpts & { hex?: boolean 
     }
   }
   addTab({ id: doc.id, title: basename(path), dirty: false, readOnly: true, preview: opts.preview });
-  showDoc(doc.id);
+  showDoc(doc.id, !opts.preserveFocus);
 }
 
 export async function openFile(id: string, opts: OpenOpts = {}) {
@@ -207,11 +209,11 @@ export async function openFile(id: string, opts: OpenOpts = {}) {
       : null;
   if (range) pendingReveal = { id: doc.id, range };
   addTab({ id: doc.id, title: doc.readOnly ? virtualTitle(doc.id) : basename(doc.id), dirty: false, readOnly: doc.readOnly, preview: opts.preview });
-  showDoc(doc.id);
+  showDoc(doc.id, !opts.preserveFocus);
 }
 
 let shownId: string | null = null;
-export function showDoc(id: string) {
+export function showDoc(id: string, focus = true) {
   if (!editor) return;
   const doc = docs.get(key(id));
   if (!doc) return;
@@ -230,7 +232,7 @@ export function showDoc(id: string) {
     pendingReveal = null;
   }
   setState({ activeLanguage: doc.model.getLanguageId() });
-  setTimeout(() => editor?.focus(), 0);
+  if (focus) setTimeout(() => editor?.focus(), 0);
   lsp.onActiveChanged(doc.model);
 }
 

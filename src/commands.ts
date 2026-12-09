@@ -257,10 +257,15 @@ export const commands: Command[] = [
   { id: "file.openRecent", title: "Open Recent Folder", category: "File", keys: ["ctrl+r"], eclipse: [], run: openRecent },
   { id: "file.reopenClosed", title: "Reopen Closed Editor", category: "File", keys: ["ctrl+shift+t"], run: reopenClosed },
   { id: "edit.changeLanguage", title: "Change Language Mode", category: "Edit", keys: ["ctrl+k m"], run: changeLanguage },
+  { id: "ai.edit", title: "Generate or Edit Code with AI", category: "AI", keys: ["ctrl+i"], run: () => import("./ai/inline").then((m) => m.runAiAction("puirkle.ai.edit", getEditor())) },
+  { id: "ai.fix", title: "Fix Code with AI", category: "AI", keys: ["ctrl+shift+i"], run: () => import("./ai/inline").then((m) => m.runAiAction("puirkle.ai.fixFile", getEditor())) },
+  { id: "ai.suggest", title: "AI: Suggest Code Here", category: "AI", keys: ["alt+\\"], run: () => import("./ai/inline").then((m) => m.runAiAction("puirkle.ai.suggest", getEditor())) },
+  { id: "ai.toggleInline", title: "AI: Turn Autocomplete On/Off", category: "AI", run: () => import("./ai/config").then((m) => { const on = !m.getAiConfig().inline; m.setAiConfig({ inline: on }); toast("info", on ? "AI autocomplete is on." : "AI autocomplete is off."); }) },
+  { id: "ai.settings", title: "Connect AI (API Key / Model)…", category: "AI", run: () => window.dispatchEvent(new CustomEvent("puirkle:open-ai-settings")) },
   { id: "help.checkUpdates", title: "Check for Updates", category: "Help", run: () => import("./updater").then((m) => m.checkForUpdates(true)) },
   { id: "help.shortcuts", title: "Keyboard Shortcuts", category: "Help", keys: ["ctrl+k ctrl+s"], run: () => runCommand("nav.palette") },
   { id: "run.build", title: "Build Project", category: "Run", keys: ["ctrl+shift+b"], run: buildProject },
-  { id: "window.devtools", title: "Toggle Developer Tools", category: "Developer", keys: ["ctrl+shift+i"], run: () => toast("info", tr("toast.devtools")) },
+  { id: "window.devtools", title: "Toggle Developer Tools", category: "Developer", keys: [], run: () => toast("info", tr("toast.devtools")) },
   { id: "window.close", title: "Exit", category: "File", keys: ["alt+f4"], run: () => getCurrentWindow().close() },
 ];
 
@@ -339,7 +344,7 @@ let chordPrefix: string | null = null;
 let chordTimer = 0;
 
 // Keys Monaco handles natively in the editor; only steal them when our keymap differs.
-const EDITOR_NATIVE = new Set(["alt+up", "alt+down", "ctrl+space", "ctrl+/", "shift+alt+a", "ctrl+shift+k", "shift+alt+down", "f12", "alt+f12", "shift+f12", "ctrl+f12", "f2", "f8", "shift+f8", "ctrl+g", "shift+alt+f", "ctrl+."]);
+const EDITOR_NATIVE = new Set(["ctrl+i", "alt+\\", "alt+up", "alt+down", "ctrl+space", "ctrl+/", "shift+alt+a", "ctrl+shift+k", "shift+alt+down", "f12", "alt+f12", "shift+f12", "ctrl+f12", "f2", "f8", "shift+f8", "ctrl+g", "shift+alt+f", "ctrl+."]);
 
 export function installKeybindings() {
   window.addEventListener(
@@ -361,6 +366,8 @@ export function installKeybindings() {
       }
       chordPrefix = null;
       if (!matches.length) return;
+      // In the file tree F2 renames the file, Delete deletes it, Enter opens it (Explorer handles them).
+      if ((e.target as HTMLElement)?.closest?.(".tree-row") && (combo === "f2" || combo === "delete" || combo === "enter")) return;
       const inEditor = !!(e.target as HTMLElement)?.closest?.(".monaco-editor");
       if (inEditor && getState().settings.keymap === "vscode" && EDITOR_NATIVE.has(combo)) return;
       if (inInput && !combo.startsWith("ctrl+") && !/^f\d/.test(combo)) return; // plain typing in inputs

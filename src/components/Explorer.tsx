@@ -126,9 +126,9 @@ export function Explorer() {
             onClick={() => {
               setSelected(e.path);
               if (e.is_dir) toggle(e.path);
-              else void openFile(e.path, { preview: true });
+              else void openFile(e.path, { preview: true, preserveFocus: true });
             }}
-            onDoubleClick={() => !e.is_dir && pinTab(e.path)}
+            onDoubleClick={() => { if (!e.is_dir) { pinTab(e.path); void openFile(e.path); } }}
             onKeyDown={(ev) => {
               if (ev.key === "F2") renamePath(e.path);
               if (ev.key === "Delete") deletePath(e.path);

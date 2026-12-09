@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useStore, updateSettings, toast, type Settings } from "../store";
 import { t, LANGUAGES, LOCALE_KEY, type MessageKey } from "../i18n";
 import { ExtensionSettings } from "../extensions/ExtensionSettings";
+import { AiSettings } from "../ai/AiSettings";
 
 type Row = {
   key: keyof Settings;
@@ -197,6 +198,7 @@ export function SettingsPage() {
           );
         })}
         <ExtensionSettings query={query} />
+        <AiSettings query={query} />
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import { getDoc, getEditor } from "../workspace";
 import { lsp } from "../lsp/manager";
 import { monaco } from "../monacoSetup";
 import { t } from "../i18n";
+import { aiReady, providerLabel, setAiConfig, useAiConfig, useAiStatus } from "../ai/config";
 
 function Item(props: { children: React.ReactNode; title?: string; onClick?: () => void; className?: string }) {
   return (
@@ -31,6 +32,8 @@ export function StatusBar() {
   const keymap = useStore((s) => s.settings.keymap);
   const importedKeymap = useStore((s) => s.settings.importedKeymap);
   const spell = useStore((s) => s.settings.spellCheck);
+  const ai = useAiConfig();
+  const aiStatus = useAiStatus();
   const tabSize = useStore((s) => s.settings.tabSize);
   const toastCount = useStore((s) => s.toasts.length);
   const tabs = useStore((s) => s.tabs);
@@ -149,6 +152,19 @@ export function StatusBar() {
         {isFile && <Item title={t("status.encoding")}>UTF-8</Item>}
         {isFile && eol && <Item title={t("status.eol")}>{eol}</Item>}
         {isFile && langLabel && <Item title={t("status.languageMode")}>{langLabel}</Item>}
+        <Item
+          title={
+            !aiReady(ai)
+              ? t("status.ai.setup")
+              : aiStatus.error
+                ? t("status.ai.error", { error: aiStatus.error })
+                : t(ai.inline ? "status.ai.on" : "status.ai.off", { model: `${providerLabel(ai)}: ${ai.completionModel[ai.provider] || ai.model[ai.provider]}` })
+          }
+          onClick={() => (aiReady(ai) ? setAiConfig({ inline: !ai.inline }) : window.dispatchEvent(new CustomEvent("puirkle:open-ai-settings")))}
+          className={!aiReady(ai) || !ai.inline ? "sb-off" : aiStatus.error ? "sb-warn" : ""}
+        >
+          <i className={`codicon codicon-${aiStatus.busy ? "loading codicon-modifier-spin" : "sparkle"}`} /> AI
+        </Item>
         <Item
           title={spell ? t("status.spell.on") : t("status.spell.off")}
           onClick={() => updateSettings({ spellCheck: !spell })}

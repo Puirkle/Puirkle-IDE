@@ -34,6 +34,7 @@ import { ToolStrip, ToolWindowHost } from "./components/ToolStrip";
 import { useEdition } from "./editions";
 import "./tools";
 import { LearnView } from "./learning/LearnView";
+import { registerAi } from "./ai/inline";
 import { setLearn, useLearn } from "./learning/state";
 
 function useDrag(onMove: (dx: number, dy: number) => void) {
@@ -79,6 +80,11 @@ export function App() {
     registerSpellActions();
     registerAbbreviations();
     startLiveConfig();
+    registerAi();
+    window.addEventListener("puirkle:open-ai-settings", async () => {
+      await openFile(SETTINGS_TAB);
+      setTimeout(() => document.getElementById("ai-settings")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    });
     void loadExtensions();
     void import("./updater").then((m) => m.startUpdateCheck());
     (async () => {
