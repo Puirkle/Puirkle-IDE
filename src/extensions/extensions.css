@@ -1,0 +1,141 @@
+/* Extensions view and dialogs. Builds on the shared .ext-card / .pill / .btn styles. */
+.ext-toolbar {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 0 12px 8px 20px;
+}
+.ext-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.ext-row.off .ext-icon,
+.ext-row.off .ext-name {
+  opacity: 0.6;
+}
+.ext-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin-top: 2px;
+  border-radius: 6px;
+  object-fit: contain;
+}
+.ext-icon-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px !important;
+  color: var(--fg-muted);
+  background: var(--bg-input);
+}
+.ext-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ext-main .ext-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.ext-main .ext-desc.muted {
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.ext-blurb {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.4;
+}
+.ext-adds {
+  color: var(--fg-muted);
+}
+.ext-desc.error {
+  color: var(--error);
+}
+.ext-dl {
+  font-size: 12px !important;
+  vertical-align: -2px;
+}
+.ext-note {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--info) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info) 30%, transparent);
+}
+.ext-note .codicon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--info);
+}
+
+/* dialogs */
+.ext-modal.wide {
+  width: 620px;
+}
+.ext-modal .ext-modal-icon {
+  color: var(--info);
+}
+.ext-modal-content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ext-modal-label {
+  margin-top: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.ext-modal-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.ext-report {
+  max-height: 50vh;
+  overflow: auto;
+  padding-right: 4px;
+}
+.ext-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+.ext-report-table td {
+  padding: 3px 8px 3px 0;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.ext-report-table.muted td {
+  color: var(--fg-muted);
+}
+.ext-report-table kbd {
+  font-family: inherit;
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  white-space: nowrap;
+}
+.ext-report-action {
+  word-break: break-all;
+}
+.ext-toolbar .btn {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
