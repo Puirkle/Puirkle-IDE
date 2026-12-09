@@ -116,7 +116,50 @@ pub fn augmented_path() -> String {
         }
         // The R installer doesn't put Rscript on PATH.
         parts.extend(newest_subdir(std::path::Path::new(r"C:\Program Files\R")).map(|d| d.join("bin").display().to_string()));
+        // Tools other installers and IDEs leave off PATH (searched so nothing is installed twice).
+        let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+        let pf86 = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
+        let pf = std::path::Path::new(&pf);
+        let pf86 = std::path::Path::new(&pf86);
+        parts.push(pf.join("nodejs").display().to_string());
+        parts.push(pf.join("Git").join("bin").display().to_string());
+        parts.push(pf.join("Git").join("cmd").display().to_string());
+        parts.push(pf.join("dotnet").display().to_string());
+        parts.push(pf.join("Kotlin").join("bin").display().to_string());
+        parts.push(pf86.join("Lua").join("5.1").display().to_string());
+        parts.push(r"C:\ProgramData\chocolatey\bin".into());
+        parts.push(r"C:\msys64\ucrt64\bin".into());
+        parts.push(r"C:\msys64\mingw64\bin".into());
+        parts.push(r"C:\MinGW\bin".into());
+        parts.push(r"C:\php".into());
+        parts.push(r"C:\sqlite".into());
+        for dir in [std::path::Path::new(r"C:\"), pf] {
+            // RubyInstaller (C:\Ruby33-x64), python.org all-users (C:\Program Files\Python313)
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let n = e.file_name().to_string_lossy().to_lowercase();
+                    if n.starts_with("ruby") { parts.push(e.path().join("bin").display().to_string()); }
+                    if n.starts_with("python3") { parts.push(e.path().display().to_string()); parts.push(e.path().join("Scripts").display().to_string()); }
+                }
+            }
+        }
+        if let Some(local) = dirs::data_local_dir() {
+            // python.org per-user installs: %LOCALAPPDATA%\Programs\Python\Python313
+            if let Some(py) = newest_subdir(&local.join("Programs").join("Python")) {
+                parts.push(py.display().to_string());
+                parts.push(py.join("Scripts").display().to_string());
+            }
+        }
+        if let Some(home) = dirs::home_dir() {
+            parts.push(home.join("scoop").join("shims").display().to_string());
+        }
     }
+    if cfg!(target_os = "macos") {
+        parts.push("/opt/homebrew/bin".into());
+        parts.push("/usr/local/bin".into());
+    }
+    // Language runtimes the IDE installed itself (see runtimes.rs).
+    parts.extend(crate::runtimes::bin_dirs().into_iter().map(|d| d.display().to_string()));
     if let Some(home) = dirs::home_dir() {
         parts.push(home.join(".dotnet").display().to_string());
     }
@@ -166,6 +209,10 @@ pub fn find_tool_in(program: &str, path: &str) -> Option<std::path::PathBuf> {
         vec![String::new()]
     };
     for dir in std::env::split_paths(&std::ffi::OsString::from(path)) {
+        // Windows' "python" in WindowsApps only opens the Microsoft Store; it isn't Python.
+        if cfg!(windows) && dir.to_string_lossy().to_lowercase().contains(r"\microsoft\windowsapps") && program.to_lowercase().starts_with("python") {
+            continue;
+        }
         for ext in &exts {
             let c = dir.join(format!("{program}{ext}"));
             if c.is_file() {

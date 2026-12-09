@@ -8,6 +8,7 @@ mod lsp;
 mod project;
 mod pty;
 mod runner;
+mod runtimes;
 mod util;
 
 use tauri::Manager;
@@ -95,6 +96,9 @@ pub fn run() {
             project::find_java_mains,
             project::new_project,
             project::detect_tools,
+            runtimes::runtime_status,
+            runtimes::runtime_ensure,
+            runtimes::runtime_install,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {

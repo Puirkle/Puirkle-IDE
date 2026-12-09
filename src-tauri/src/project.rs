@@ -170,6 +170,13 @@ fn write(root: &Path, rel: &str, content: &str) -> Result<(), String> {
     fs::write(p, content).map_err(|e| e.to_string())
 }
 
+/// Lower-case, dash-separated name for package.json / project files.
+fn slug(name: &str) -> String {
+    let s: String = name.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let s = s.trim_matches('-').to_string();
+    if s.is_empty() { "app".into() } else { s }
+}
+
 /// Create a new project from a template. Returns the project folder.
 #[tauri::command]
 pub fn new_project(parent: String, name: String, template: String, package: Option<String>) -> Result<String, String> {
@@ -320,6 +327,100 @@ out/
             write(&root, "index.html", &format!("<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>{name}</title>\n  <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n  <h1>Hello from {name}!</h1>\n  <script src=\"script.js\"></script>\n</body>\n</html>\n"))?;
             write(&root, "style.css", "body {\n  font-family: system-ui, sans-serif;\n  margin: 2rem;\n}\n")?;
             write(&root, "script.js", "console.log(\"ready\");\n")?;
+        }
+        "typescript" => {
+            write(&root, "main.ts", &format!("function greet(name: string): string {{\n  return `Hello from ${{name}}!`;\n}}\n\nconsole.log(greet(\"{name}\"));\n"))?;
+            write(&root, "tsconfig.json", "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true\n  }\n}\n")?;
+            write(&root, ".gitignore", "node_modules/\ndist/\n")?;
+        }
+        "react" => {
+            let pkg_name = slug(&name);
+            write(&root, "package.json", &format!(r#"{{
+  "name": "{pkg_name}",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {{
+    "dev": "vite",
+    "build": "vite build"
+  }},
+  "dependencies": {{
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }},
+  "devDependencies": {{
+    "@vitejs/plugin-react": "^5.0.0",
+    "vite": "^7.0.0"
+  }}
+}}
+"#))?;
+            write(&root, "vite.config.js", "import { defineConfig } from \"vite\";\nimport react from \"@vitejs/plugin-react\";\n\nexport default defineConfig({ plugins: [react()] });\n")?;
+            write(&root, "index.html", &format!("<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>{name}</title>\n</head>\n<body>\n  <div id=\"root\"></div>\n  <script type=\"module\" src=\"/src/main.jsx\"></script>\n</body>\n</html>\n"))?;
+            write(&root, "src/main.jsx", "import { createRoot } from \"react-dom/client\";\nimport App from \"./App.jsx\";\n\ncreateRoot(document.getElementById(\"root\")).render(<App />);\n")?;
+            write(&root, "src/App.jsx", &format!("import {{ useState }} from \"react\";\n\nexport default function App() {{\n  const [count, setCount] = useState(0);\n  return (\n    <main>\n      <h1>Hello from {name}!</h1>\n      <button onClick={{() => setCount(count + 1)}}>Clicked {{count}} times</button>\n    </main>\n  );\n}}\n"))?;
+            write(&root, ".gitignore", "node_modules/\ndist/\n")?;
+        }
+        "vue" => {
+            let pkg_name = slug(&name);
+            write(&root, "package.json", &format!(r#"{{
+  "name": "{pkg_name}",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {{
+    "dev": "vite",
+    "build": "vite build"
+  }},
+  "dependencies": {{
+    "vue": "^3.5.0"
+  }},
+  "devDependencies": {{
+    "@vitejs/plugin-vue": "^6.0.0",
+    "vite": "^7.0.0"
+  }}
+}}
+"#))?;
+            write(&root, "vite.config.js", "import { defineConfig } from \"vite\";\nimport vue from \"@vitejs/plugin-vue\";\n\nexport default defineConfig({ plugins: [vue()] });\n")?;
+            write(&root, "index.html", &format!("<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>{name}</title>\n</head>\n<body>\n  <div id=\"app\"></div>\n  <script type=\"module\" src=\"/src/main.js\"></script>\n</body>\n</html>\n"))?;
+            write(&root, "src/main.js", "import { createApp } from \"vue\";\nimport App from \"./App.vue\";\n\ncreateApp(App).mount(\"#app\");\n")?;
+            write(&root, "src/App.vue", &format!("<script setup>\nimport {{ ref }} from \"vue\";\n\nconst count = ref(0);\n</script>\n\n<template>\n  <main>\n    <h1>Hello from {name}!</h1>\n    <button @click=\"count++\">Clicked {{{{ count }}}} times</button>\n  </main>\n</template>\n"))?;
+            write(&root, ".gitignore", "node_modules/\ndist/\n")?;
+        }
+        "csharp" => {
+            // Target the newest installed SDK, so the project runs without a separate runtime.
+            let major = crate::util::find_tool("dotnet")
+                .and_then(|d| crate::util::hidden_command(&d.to_string_lossy()).arg("--version").output().ok())
+                .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().split('.').next().and_then(|m| m.parse::<u32>().ok()))
+                .unwrap_or(8);
+            let proj = slug(&name).replace('-', "_");
+            write(&root, &format!("{proj}.csproj"), &format!("<Project Sdk=\"Microsoft.NET.Sdk\">\n\n  <PropertyGroup>\n    <OutputType>Exe</OutputType>\n    <TargetFramework>net{major}.0</TargetFramework>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <Nullable>enable</Nullable>\n  </PropertyGroup>\n\n</Project>\n"))?;
+            write(&root, "Program.cs", &format!("Console.WriteLine(\"Hello from {name}!\");\n"))?;
+            write(&root, ".gitignore", "bin/\nobj/\n")?;
+        }
+        "php" => {
+            write(&root, "index.php", &format!("<?php\n\nfunction greet(string $name): string\n{{\n    return \"Hello from $name!\";\n}}\n\necho greet(\"{name}\") . PHP_EOL;\n"))?;
+        }
+        "ruby" => {
+            write(&root, "main.rb", &format!("def greet(name)\n  \"Hello from #{{name}}!\"\nend\n\nputs greet(\"{name}\")\n"))?;
+        }
+        "lua" => {
+            write(&root, "main.lua", &format!("local function greet(name)\n  return \"Hello from \" .. name .. \"!\"\nend\n\nprint(greet(\"{name}\"))\n"))?;
+        }
+        "shell" => {
+            write(&root, "main.sh", &format!("#!/usr/bin/env bash\nset -euo pipefail\n\nname=\"{name}\"\necho \"Hello from $name!\"\n"))?;
+        }
+        "powershell" => {
+            write(&root, "main.ps1", &format!("$name = '{}'\nWrite-Output \"Hello from $name!\"\n", name.replace('\'', "''")))?;
+        }
+        "sql" => {
+            write(&root, "main.sql", "-- Runs with SQLite. The database is saved next to this file as main.db.\nDROP TABLE IF EXISTS pets;\nCREATE TABLE pets (\n  id   INTEGER PRIMARY KEY,\n  name TEXT NOT NULL,\n  kind TEXT NOT NULL\n);\n\nINSERT INTO pets (name, kind) VALUES\n  ('Milo', 'cat'),\n  ('Rex', 'dog'),\n  ('Bubbles', 'fish');\n\nSELECT * FROM pets ORDER BY name;\n")?;
+            write(&root, ".gitignore", "*.db\n")?;
+        }
+        "r" => {
+            write(&root, "main.R", &format!("greet <- function(name) paste0(\"Hello from \", name, \"!\")\n\nprint(greet(\"{name}\"))\n\nscores <- c(72, 88, 95, 64)\ncat(\"Average score:\", mean(scores), \"\\n\")\n"))?;
+        }
+        "swift" => {
+            write(&root, "main.swift", &format!("func greet(_ name: String) -> String {{\n    return \"Hello from \\(name)!\"\n}}\n\nprint(greet(\"{name}\"))\n"))?;
         }
         other => return Err(format!("Unknown template {other}")),
     }

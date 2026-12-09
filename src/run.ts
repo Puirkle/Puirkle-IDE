@@ -1,3 +1,4 @@
+import { ensureTool } from "./runtimes";
 // One-click Run for many languages. Picks a sensible build/run command for the current file/project,
 // and runs run configurations imported from other IDEs (Eclipse, IntelliJ, VS Code, NetBeans, Visual Studio,
 // Dev-C++, Code::Blocks).
@@ -128,7 +129,7 @@ async function planNpmProject(fdir: string, root: string, env: Record<string, st
   }
   const script = scripts.dev ? "dev" : scripts.start ? "start" : null;
   if (!script) return undefined;
-  if (!(await hasTool("npm"))) return missingTool("lang.noNode", "lang.installNode", "node");
+  if (!(await ensureTool("npm"))) return null;
   const steps: Step[] = [];
   if (!(await api.pathExists(join(dir, "node_modules")))) {
     toast("info", tr("lang.npmInstall"));
@@ -294,7 +295,12 @@ export async function planConfig(cfg: RunConfig): Promise<Plan | null> {
       }
       const lang = cfg.sources.every((s) => extname(s) === "c") ? "c" : "cpp";
       const tc = await cppToolchain(lang, cfg.program);
-      if (!tc.compiler) return noCompiler(), null;
+      if (!tc.compiler) {
+    // No compiler on this computer: install clang (llvm-mingw on Windows) and use it.
+    const cc = lang === "c" ? "clang" : "clang++";
+    if (!(await ensureTool(cc))) return noCompiler(), null;
+    tc.compiler = cc;
+  }
       const out = join(root, "out");
       await api.createDir(out);
       const bin = join(out, exe(cfg.name));
@@ -363,13 +369,13 @@ export async function planRun(file: string | null, opts: { mainClass?: MainClass
     case "javascript":
     case "typescript": {
       if (lang === "javascript" && (await isMongoScript(file))) {
-        if (!(await hasTool("mongosh"))) return missingTool("lang.noMongosh", "lang.installMongosh", "mongosh");
+        if (!(await ensureTool("mongosh"))) return null;
         return { title: name, file, steps: [{ program: "mongosh", cwd: fdir, env, args: ["--quiet", "--file", file] }] };
       }
       // React / Vue / Angular / Node projects (JSX and TSX included) run through their package.json.
       const project = await planNpmProject(fdir, root, env);
       if (project !== undefined) return project;
-      if (!(await hasTool("node"))) return missingTool("lang.noNode", "lang.installNode", "node");
+      if (!(await ensureTool("node"))) return null;
       // Node itself can't read JSX; tsx can.
       if (lang === "javascript" && ext !== "jsx") return { title: name, file, steps: [{ program: "node", cwd: fdir, env, args: [file] }] };
       return { title: name, file, steps: [{ program: "npx", cwd: fdir, env, args: ["-y", "tsx", file] }] };
@@ -383,7 +389,7 @@ export async function planRun(file: string | null, opts: { mainClass?: MainClass
     case "scss":
     case "sass": {
       // Compile next to the source: style.scss -> style.css.
-      if (!(await hasTool("npm"))) return missingTool("lang.noNode", "lang.installNode", "node");
+      if (!(await ensureTool("npm"))) return null;
       const css = join(fdir, stem + ".css");
       return { title: name, file, steps: [{ program: "npx", cwd: fdir, env, args: ["-y", "sass", "--no-source-map", file, css] }] };
     }
@@ -391,11 +397,11 @@ export async function planRun(file: string | null, opts: { mainClass?: MainClass
     case "mysql":
     case "pgsql": {
       // SQLite with a database file next to the script (shop.sql -> shop.db), so tables stay between runs.
-      if (!(await hasTool("sqlite3"))) return missingTool("lang.noSqlite", "lang.installSqlite", "sqlite");
+      if (!(await ensureTool("sqlite3"))) return null;
       return { title: name, file, steps: [{ program: "sqlite3", cwd: fdir, env, args: ["-header", "-box", `${stem}.db`, `.read '${name}'`] }] };
     }
     case "r":
-      if (!(await hasTool("Rscript"))) return missingTool("lang.noR", "lang.installR", "r");
+      if (!(await ensureTool("Rscript"))) return null;
       return { title: name, file, steps: [{ program: "Rscript", cwd: fdir, env, args: [file] }] };
     case "swift":
       if (!(await hasTool("swift"))) return missingTool("lang.noSwift", "lang.installSwift", "swift");
@@ -419,7 +425,12 @@ export async function planRun(file: string | null, opts: { mainClass?: MainClass
       const cfg = (p0?.imported?.run_configs ?? []).find((c) => c.kind === "cpp" && c.sources.some((s) => samePath(s, file)));
       if (cfg) return planConfig(cfg);
       const tc = await cppToolchain(lang, null);
-      if (!tc.compiler) return noCompiler(), null;
+      if (!tc.compiler) {
+    // No compiler on this computer: install clang (llvm-mingw on Windows) and use it.
+    const cc = lang === "c" ? "clang" : "clang++";
+    if (!(await ensureTool(cc))) return noCompiler(), null;
+    tc.compiler = cc;
+  }
       const bin = join(out, exe(stem));
       const std = tc.std ?? (lang === "c" ? "-std=c17" : "-std=c++20");
       await api.createDir(out);
@@ -439,7 +450,7 @@ export async function planRun(file: string | null, opts: { mainClass?: MainClass
     case "php":
       return { title: name, steps: [{ program: "php", cwd: fdir, env, args: [file] }] };
     case "ruby":
-      if (!(await hasTool("ruby"))) return missingTool("lang.noRuby", "lang.installRuby", "ruby");
+      if (!(await ensureTool("ruby"))) return null;
       return { title: name, file, steps: [{ program: "ruby", cwd: fdir, env, args: [file] }] };
     case "lua":
       return { title: name, steps: [{ program: "lua", cwd: fdir, env, args: [file] }] };
@@ -462,6 +473,11 @@ async function execute(plan: Plan | null) {
   // Stop a previous run of the same thing.
   const prev = getState().runs.find((r) => r.title === plan.title && r.running);
   if (prev) await api.procKill(prev.id);
+  // Find or install every program the run needs (javac, lua, node, ...) before starting.
+  const programs = [...new Set(plan.steps.map((s) => s.program))].filter((p) => !/[\\/]/.test(p) && !["cmd", "powershell", "start"].includes(p));
+  for (const p of programs) {
+    if (!(await ensureTool(p))) return;
+  }
   const id = `run-${Date.now()}`;
   const session: RunSession = { id, title: plan.title, file: plan.file, running: true, exitCode: undefined, chunks: [] };
   setState((s) => ({ runs: [...s.runs.filter((r) => r.running || r.title !== plan.title).slice(-8), session], activeRun: id, panelOpen: true, panel: "output" }));

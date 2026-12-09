@@ -67,6 +67,33 @@ pub fn detect_jdks() -> Vec<Jdk> {
         roots.push(home.join(".jdks"));
         roots.push(home.join(".sdkman/candidates/java"));
     }
+    if cfg!(target_os = "macos") {
+        roots.push(PathBuf::from("/Library/Java/JavaVirtualMachines"));
+    }
+    if cfg!(target_os = "linux") {
+        roots.push(PathBuf::from("/usr/lib/jvm"));
+    }
+    // The JDK Puirkle installed itself, and the JDKs bundled with IntelliJ IDEA / Android Studio.
+    if let Some(h) = crate::runtimes::our_jdk_home() {
+        homes.insert(h);
+    }
+    for pf in ["ProgramFiles", "ProgramW6432"] {
+        if let Ok(p) = std::env::var(pf) {
+            homes.insert(PathBuf::from(&p).join("Android").join("Android Studio").join("jbr"));
+            if let Ok(rd) = std::fs::read_dir(PathBuf::from(&p).join("JetBrains")) {
+                for e in rd.flatten() {
+                    homes.insert(e.path().join("jbr"));
+                }
+            }
+        }
+    }
+    if let Some(local) = dirs::data_local_dir() {
+        if let Ok(rd) = std::fs::read_dir(local.join("Programs")) {
+            for e in rd.flatten() {
+                homes.insert(e.path().join("jbr")); // JetBrains Toolbox installs
+            }
+        }
+    }
     for root in roots {
         if let Ok(rd) = std::fs::read_dir(&root) {
             for e in rd.flatten() {

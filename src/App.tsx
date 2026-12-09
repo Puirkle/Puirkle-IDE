@@ -29,6 +29,7 @@ import { Panel } from "./components/Panel";
 import { StatusBar } from "./components/StatusBar";
 import { Overlays } from "./components/Overlays";
 import { Toasts } from "./components/Toasts";
+import { LanguageSetup } from "./components/LanguageSetup";
 import { ToolStrip, ToolWindowHost } from "./components/ToolStrip";
 import { useEdition } from "./editions";
 import "./tools";
@@ -173,6 +174,7 @@ export function App() {
       </div>
       <StatusBar />
       <Overlays />
+      <LanguageSetup />
       <Toasts />
     </div>
   );

@@ -7,10 +7,11 @@ import { extensions } from "./extensions";
 import { languages } from "./languages";
 import { learning } from "./learning";
 import { viewers } from "./viewers";
+import { setup } from "./setup";
 
-const modules = [autofix, extensions, languages, learning, viewers] as const;
+const modules = [autofix, extensions, languages, learning, viewers, setup] as const;
 
-export const featureEn = { ...autofix.en, ...extensions.en, ...languages.en, ...learning.en, ...viewers.en };
+export const featureEn = { ...autofix.en, ...extensions.en, ...languages.en, ...learning.en, ...viewers.en, ...setup.en };
 
 /** The feature messages for one locale (missing ones fall back to English in i18n.ts). */
 export function featureMessages(locale: string): Record<string, string> {

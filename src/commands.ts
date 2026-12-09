@@ -243,6 +243,7 @@ export const commands: Command[] = [
   { id: "view.servers", title: "Show Language Server Log", category: "View", run: () => showPanel("servers") },
   { id: "view.settings", title: "Open Settings", category: "Preferences", keys: ["ctrl+,"], run: () => openFile(SETTINGS_TAB) },
   { id: "view.welcome", title: "Welcome", category: "Help", run: showWelcome },
+  { id: "help.languages", title: "Choose Languages to Install", category: "Help", run: () => import("./components/LanguageSetup").then((m) => m.openLanguageSetup()) },
   { id: "view.zen", title: "Toggle Focus Mode (hide everything but code)", category: "View", keys: ["ctrl+k z"], run: () => setState((s) => ({ zen: !s.zen })) },
   { id: "view.theme", title: "Toggle Light/Dark Theme", category: "Preferences", keys: ["ctrl+k ctrl+t"], run: () => updateSettings({ theme: getState().settings.theme === "dark" ? "light" : "dark" }) },
   { id: "view.keymapEclipse", title: "Use Eclipse Keyboard Shortcuts", category: "Preferences", run: () => { updateSettings({ keymap: "eclipse" }); toast("info", tr("toast.keymap.eclipse")); } },

@@ -4,6 +4,11 @@ import { api, type ToolStatus } from "../ipc";
 import { lsp } from "../lsp/manager";
 import { TOOLCHAINS, installTool } from "../setup";
 import { SectionHeader } from "./SideBar";
+import { installRuntime, runtimeStatus, type RuntimeStatus } from "../runtimes";
+import { openLanguageSetup } from "./LanguageSetup";
+
+/** Toolchains the per-user installer doesn't cover (build tools, and Swift which needs Visual Studio). */
+const EXTRA = ["maven", "gradle", "swift"];
 
 export function LanguagesView() {
   const servers = useStore((s) => s.servers);
@@ -13,15 +18,26 @@ export function LanguagesView() {
   const autoInstall = useStore((s) => s.settings.autoInstallServers);
   const [tools, setTools] = useState<ToolStatus[]>([]);
   const [open, setOpen] = useState({ servers: true, tools: true, jdk: true });
+  const [runtimes, setRuntimes] = useState<RuntimeStatus[]>([]);
+  const [installing, setInstalling] = useState<Set<string>>(new Set());
+  const loadRuntimes = () => runtimeStatus().then(setRuntimes).catch(() => {});
+  const installOne = async (id: string) => {
+    setInstalling((s) => new Set(s).add(id));
+    await installRuntime(id);
+    setInstalling((s) => { const n = new Set(s); n.delete(id); return n; });
+    await loadRuntimes();
+    setTools(await api.detectTools());
+  };
 
   const refresh = async () => {
     setTools(await api.detectTools());
+    void loadRuntimes();
     await lsp.refreshServers();
   };
   useEffect(() => {
     void refresh();
     // Live: re-detect when the window regains focus (e.g. after installing a tool) and while installs finish.
-    const onTools = () => api.detectTools().then(setTools);
+    const onTools = () => { void api.detectTools().then(setTools); void loadRuntimes(); };
     window.addEventListener("puirkle:tools-changed", onTools);
     return () => window.removeEventListener("puirkle:tools-changed", onTools);
   }, []);
@@ -65,17 +81,45 @@ export function LanguagesView() {
             );
           })}
         <SectionHeader title="Toolchains" open={open.tools} onToggle={() => setOpen({ ...open, tools: !open.tools })} />
-        {open.tools &&
-          TOOLCHAINS.map((t) => {
-            const ok = has(t.detect);
-            return (
-              <div key={t.id} className="tool-row">
-                <i className={`codicon codicon-${ok ? "pass-filled ok" : "circle-large-outline dim"}`} />
-                <span className="grow">{t.name}{t.note && <span className="muted small"> — {t.note}</span>}</span>
-                {!ok && <button className="btn small" onClick={() => installTool(t.id)}>Install</button>}
-              </div>
-            );
-          })}
+        {open.tools && (
+          <>
+            <div className="tool-row">
+              <span className="grow muted small">Installed for your user only, no admin rights. Missing tools also install by themselves when you run code.</span>
+            </div>
+            {runtimes.map((r) => {
+              const busy = installing.has(r.id);
+              return (
+                <div key={r.id} className="tool-row" title={r.path ?? ""}>
+                  <i className={`codicon codicon-${busy ? "loading codicon-modifier-spin" : r.path ? "pass-filled ok" : "circle-large-outline dim"}`} />
+                  <span className="grow">
+                    {r.name}
+                    {r.path && <span className="muted small"> · {r.ours ? "installed by Puirkle" : "found on this PC"}</span>}
+                  </span>
+                  {!r.path && (
+                    <button className="btn small" disabled={busy} onClick={() => installOne(r.id)}>
+                      {busy ? "Installing…" : "Install"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {TOOLCHAINS.filter((t) => EXTRA.includes(t.id)).map((t) => {
+              const ok = has(t.detect);
+              return (
+                <div key={t.id} className="tool-row">
+                  <i className={`codicon codicon-${ok ? "pass-filled ok" : "circle-large-outline dim"}`} />
+                  <span className="grow">{t.name}{t.note && <span className="muted small"> · {t.note}</span>}</span>
+                  {!ok && <button className="btn small" onClick={() => installTool(t.id)}>Install</button>}
+                </div>
+              );
+            })}
+            <div className="tool-row">
+              <button className="btn small" onClick={openLanguageSetup}>
+                <i className="codicon codicon-add" /> Choose languages…
+              </button>
+            </div>
+          </>
+        )}
         <SectionHeader title="JAVA JDK" open={open.jdk} onToggle={() => setOpen({ ...open, jdk: !open.jdk })} />
         {open.jdk && (
           <div className="jdk-list">

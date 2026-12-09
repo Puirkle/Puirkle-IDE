@@ -64,7 +64,7 @@ export const defaultSettings: Settings = {
   formatOnSave: false,
   fixOnSave: true,
   autoSave: "afterDelay",
-  autoInstallServers: false,
+  autoInstallServers: true,
   javaHome: "",
   keymap: "vscode",
   importedKeymap: "",
@@ -234,6 +234,10 @@ export function toast(kind: Toast["kind"], message: string, actions?: Toast["act
 }
 export function dismissToast(id: number) {
   setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+}
+/** Change the text of a toast that is still showing. */
+export function updateToast(id: number, message: string) {
+  setState((s) => ({ toasts: s.toasts.map((t) => (t.id === id ? { ...t, message } : t)) }));
 }
 
 export function logServer(line: string) {

@@ -231,8 +231,8 @@ pub fn lsp_servers() -> Vec<ServerInfo> {
         .map(|d| {
             let path = resolve_bin(&d);
             let (auto, hint) = match &d.install {
-                Install::Npm(p) => (find_tool("npm").is_some(), format!("npm install {}", p.join(" "))),
-                Install::Cmd { program, args } => (find_tool(program).is_some(), format!("{program} {}", args.join(" "))),
+                Install::Npm(p) => (true, format!("npm install {}", p.join(" "))),
+                Install::Cmd { program, args } => (find_tool(program).is_some() || crate::runtimes::runtime_for(program).is_some(), format!("{program} {}", args.join(" "))),
                 Install::Jdtls => (true, "Download Eclipse JDT Language Server (~60 MB) from download.eclipse.org".into()),
                 Install::Zip { size, from, .. } => (true, format!("Download {} (~{size}) from {from}", d.name)),
                 Install::Manual(h) => (false, h.to_string()),
@@ -301,7 +301,7 @@ pub fn lsp_install(app: AppHandle, id: String) -> Result<(), String> {
             Install::Npm(pkgs) => {
                 let dir = tools_dir().join("npm");
                 let _ = std::fs::create_dir_all(&dir);
-                match find_tool("npm") {
+                match crate::runtimes::ensure_blocking(&app, "npm").ok() {
                     Some(npm) => {
                         let mut args: Vec<String> = vec!["install".into(), "--no-audit".into(), "--no-fund".into(), "--prefix".into(), dir.display().to_string()];
                         args.extend(pkgs.iter().map(|s| s.to_string()));
@@ -310,7 +310,7 @@ pub fn lsp_install(app: AppHandle, id: String) -> Result<(), String> {
                     None => false,
                 }
             }
-            Install::Cmd { program, args } => match find_tool(program) {
+            Install::Cmd { program, args } => match crate::runtimes::ensure_blocking(&app, program).ok() {
                 Some(p) => {
                     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
                     run_streaming(&app, &id, &p, &args, &tools_dir())

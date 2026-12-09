@@ -330,6 +330,18 @@ const TEMPLATES = [
   { label: "C", description: "main.c", icon: "symbol-structure", value: "c" },
   { label: "C++", description: "main.cpp", icon: "symbol-structure", value: "cpp" },
   { label: "Web page", description: "index.html + style.css + script.js", icon: "globe", value: "web" },
+  { label: "TypeScript", description: "main.ts + tsconfig.json (runs with tsx)", icon: "symbol-namespace", value: "typescript" },
+  { label: "React", description: "Vite + React app (npm run dev)", icon: "symbol-event", value: "react" },
+  { label: "Vue", description: "Vite + Vue app (npm run dev)", icon: "symbol-event", value: "vue" },
+  { label: "C#", description: ".csproj + Program.cs (dotnet run)", icon: "symbol-class", value: "csharp" },
+  { label: "PHP", description: "index.php", icon: "symbol-method", value: "php" },
+  { label: "Ruby", description: "main.rb", icon: "ruby", value: "ruby" },
+  { label: "Lua", description: "main.lua", icon: "symbol-misc", value: "lua" },
+  { label: "Bash script", description: "main.sh", icon: "terminal-bash", value: "shell" },
+  { label: "PowerShell script", description: "main.ps1", icon: "terminal-powershell", value: "powershell" },
+  { label: "SQL (SQLite)", description: "main.sql with a sample table", icon: "database", value: "sql" },
+  { label: "R", description: "main.R", icon: "graph", value: "r" },
+  { label: "Swift", description: "main.swift", icon: "symbol-function", value: "swift" },
 ];
 
 export async function newProject() {
@@ -360,6 +372,8 @@ export async function newProject() {
       gradle: `src/main/java/${(pkg ?? "com.example").replace(/\./g, "/")}/Main.java`,
       kotlin: "src/Main.kt",
       python: "main.py", node: "index.js", rust: "src/main.rs", go: "main.go", c: "main.c", cpp: "main.cpp", web: "index.html",
+      typescript: "main.ts", react: "src/App.jsx", vue: "src/App.vue", csharp: "Program.cs", php: "index.php", ruby: "main.rb",
+      lua: "main.lua", shell: "main.sh", powershell: "main.ps1", sql: "main.sql", r: "main.R", swift: "main.swift",
     };
     await openFile(join(dir, mainFile[t.value as string]));
     toast("info", tr("toast.created", { name }));
