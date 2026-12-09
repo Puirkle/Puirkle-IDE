@@ -4,14 +4,16 @@
 import { getState, setState, useStore } from "./store";
 import { t } from "./i18n";
 import { currentEdition, useEdition, type Edition } from "./editions";
+import { setLearn, useLearn } from "./learning/state";
 
-export type SpaceId = "code" | "build" | "test" | "console";
+export type SpaceId = "code" | "build" | "test" | "console" | "learn";
 
 export const SPACES: { id: SpaceId; label: string; icon: string; hint: string }[] = [
   { id: "code", label: t("space.code"), icon: "code", hint: t("space.code.hint") },
   { id: "build", label: t("space.build"), icon: "tools", hint: t("space.build.hint") },
   { id: "test", label: t("space.test"), icon: "beaker", hint: t("space.test.hint") },
   { id: "console", label: t("space.console"), icon: "terminal", hint: t("space.console.hint") },
+  { id: "learn", label: t("learn.space"), icon: "mortar-board", hint: t("learn.space.hint") },
 ];
 
 const BUILD_TOOLS = ["java.build", "rust.cargo", "cpp.build", "dotnet.tools", "go.tools", "web.scripts", "python.env"];
@@ -22,6 +24,7 @@ const first = (ed: Edition, list: string[]) => list.find((t) => ed.tools.include
 function preset(id: SpaceId, ed: Edition) {
   switch (id) {
     case "code":
+    case "learn":
       return { rightTool: null, panelOpen: false, panel: getState().panel };
     case "build":
       return { rightTool: first(ed, BUILD_TOOLS), panelOpen: true, panel: "output" as const };
@@ -33,6 +36,9 @@ function preset(id: SpaceId, ed: Edition) {
 }
 
 export function enterSpace(id: SpaceId) {
+  // Learn swaps the centre for lessons and leaves the tile layout as it was.
+  setLearn({ open: id === "learn" });
+  if (id === "learn") return;
   const p = preset(id, currentEdition());
   setState({ rightTool: p.rightTool, panelOpen: p.panelOpen, panel: p.panel });
 }
@@ -43,7 +49,10 @@ export function useCurrentSpace(): SpaceId | null {
   const rightTool = useStore((s) => s.rightTool);
   const panelOpen = useStore((s) => s.panelOpen);
   const panel = useStore((s) => s.panel);
+  const learning = useLearn((s) => s.open);
+  if (learning) return "learn";
   for (const sp of SPACES) {
+    if (sp.id === "learn") continue;
     const p = preset(sp.id, ed);
     if (p.rightTool === rightTool && p.panelOpen === panelOpen && (!panelOpen || p.panel === panel)) return sp.id;
   }

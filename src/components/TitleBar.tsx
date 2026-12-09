@@ -218,9 +218,10 @@ export function TitleBar() {
           {edition.id === "java" && jdk && <span className="chip quiet">JDK {jdk.major}</span>}
         </div>
       )}
-      {root && (
+      {(
         <div className="hd-spaces" role="tablist" aria-label={t("space.spaces")}>
-          {SPACES.map((sp) => (
+          {/* Without a folder only Learn makes sense. */}
+          {SPACES.filter((sp) => root || sp.id === "learn").map((sp) => (
             <button key={sp.id} role="tab" aria-label={sp.label} aria-selected={space === sp.id} className={`space ${space === sp.id ? "on" : ""}`} title={sp.hint} onClick={() => enterSpace(sp.id)}>
               <i className={`codicon codicon-${sp.icon}`} />
               <span className="label">{sp.label}</span>

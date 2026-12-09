@@ -32,6 +32,8 @@ import { Toasts } from "./components/Toasts";
 import { ToolStrip, ToolWindowHost } from "./components/ToolStrip";
 import { useEdition } from "./editions";
 import "./tools";
+import { LearnView } from "./learning/LearnView";
+import { setLearn, useLearn } from "./learning/state";
 
 function useDrag(onMove: (dx: number, dy: number) => void) {
   return (e: React.MouseEvent) => {
@@ -60,6 +62,8 @@ export function App() {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const panelOpen = useStore((s) => s.panelOpen);
   const zen = useStore((s) => s.zen);
+  const learning = useLearn((s) => s.open);
+  const activeTab = useStore((s) => s.active);
   const edition = useEdition();
   const [sideW, setSideW] = useState(() => Number(localStorage.getItem("puirkle.sideW")) || 280);
   const [panelH, setPanelH] = useState(() => Number(localStorage.getItem("puirkle.panelH")) || 260);
@@ -118,6 +122,13 @@ export function App() {
     document.title = `${edition.product}`;
   }, [edition]);
 
+  // Opening a file (Ctrl+P, a link, an error) leaves the Learn space.
+  const lastTab = useRef(activeTab);
+  useEffect(() => {
+    if (activeTab !== lastTab.current && learning) setLearn({ open: false });
+    lastTab.current = activeTab;
+  }, [activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => localStorage.setItem("puirkle.sideW", String(sideW)), [sideW]);
   useEffect(() => localStorage.setItem("puirkle.panelH", String(panelH)), [panelH]);
 
@@ -130,7 +141,7 @@ export function App() {
       <div className="main">
         {!zen && <ActivityBar />}
         <div className="canvas">
-          {sidebarOpen && !zen && (
+          {sidebarOpen && !zen && !learning && (
             <>
               <section className="tile sidebar" style={{ width: sideW }}>
                 <SideBar />
@@ -139,9 +150,14 @@ export function App() {
             </>
           )}
           <div className="canvas-col center">
-            <section className="tile editor-tile">
+            <section className="tile editor-tile" style={learning ? { display: "none" } : undefined}>
               <EditorArea />
             </section>
+            {learning && (
+              <section className="tile editor-tile">
+                <LearnView />
+              </section>
+            )}
             {panelOpen && !zen && (
               <>
                 <div className="sash sash-h" onMouseDown={dragPanel} />

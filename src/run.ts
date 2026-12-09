@@ -495,3 +495,17 @@ export async function sendInput(id: string, line: string) {
   setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, chunks: [...r.chunks, { text: line + "\n", err: false }] } : r)) }));
   await api.procWrite(id, line + "\r\n").catch((e) => toast("warning", String(e)));
 }
+
+/** Start prepared steps as a run session without opening the Output panel (Learning mode). Returns the session id. */
+export async function startSession(title: string, steps: Step[]): Promise<string> {
+  await wire();
+  const prev = getState().runs.find((r) => r.title === title && r.running);
+  if (prev) await api.procKill(prev.id);
+  const id = `run-${Date.now()}`;
+  const session: RunSession = { id, title, running: true, exitCode: undefined, chunks: [] };
+  setState((s) => ({ runs: [...s.runs.filter((r) => r.running || r.title !== title).slice(-8), session], activeRun: id }));
+  api.runSteps(id, steps).catch((e) =>
+    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, running: false, exitCode: -1, chunks: [...r.chunks, { text: `${e}\n`, err: true }] } : r)) })),
+  );
+  return id;
+}
