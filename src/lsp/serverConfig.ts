@@ -1,6 +1,14 @@
 // Per-server settings: sensible defaults so every language works with zero configuration.
 import { getState } from "../store";
 
+/** The Python the Pyright language server should use (the project's .venv when it has one). */
+let lspPythonPath: string | undefined;
+export function setLspPythonPath(p: string | undefined) {
+  const changed = p !== lspPythonPath;
+  lspPythonPath = p;
+  return changed;
+}
+
 export function serverSettings(id: string): any {
   const st = getState();
   const s = st.settings;
@@ -50,7 +58,7 @@ export function serverSettings(id: string): any {
         },
       };
     case "pyright":
-      return { python: { analysis: { autoImportCompletions: true, typeCheckingMode: "basic", autoSearchPaths: true, useLibraryCodeForTypes: true, diagnosticMode: "openFilesOnly" } } };
+      return { python: { ...(lspPythonPath ? { pythonPath: lspPythonPath } : {}), analysis: { autoImportCompletions: true, typeCheckingMode: "basic", autoSearchPaths: true, useLibraryCodeForTypes: true, diagnosticMode: "openFilesOnly" } } };
     case "rust-analyzer":
       return { "rust-analyzer": { checkOnSave: true, check: { command: "check" }, inlayHints: { enable: s.inlayHints } } };
     case "json":

@@ -8,6 +8,7 @@ import {
   activate, attachEditor, closeAll, closeTab, getEditor, isSpecial, openFile, pinTab, saveDoc, SETTINGS_TAB, WELCOME_TAB,
 } from "../workspace";
 import { runFile } from "../run";
+import { javaMainInText } from "../javaMain";
 import { fileIcon } from "./fileIcons";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { WelcomePage } from "./WelcomePage";
@@ -91,14 +92,17 @@ function registerRunLens() {
           // Only offer for small script-like files at the top.
           return { lenses: [{ range: new monaco.Range(1, 1, 1, 1), command: { id: RUN_LENS_CMD, title: "$(play) Run file", arguments: [path] } }], dispose() {} };
         }
-        const m = re.exec(text);
-        if (!m) return { lenses: [], dispose() {} };
-        const line = text.slice(0, m.index + (m[0].match(/^\s*/)?.[0].length ?? 0)).split("\n").length;
         let mainClass: { class_name: string; path: string; line: number } | undefined;
+        let line: number;
         if (lang === "java") {
-          const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(text)?.[1];
-          const stem = basename(path).replace(/\.java$/i, "");
-          mainClass = { class_name: pkg ? `${pkg}.${stem}` : stem, path, line };
+          // Same reading as the Run button, so the lens and Run always start the same class.
+          mainClass = javaMainInText(text, path) ?? undefined;
+          if (!mainClass) return { lenses: [], dispose() {} };
+          line = mainClass.line;
+        } else {
+          const m = re.exec(text);
+          if (!m) return { lenses: [], dispose() {} };
+          line = text.slice(0, m.index + (m[0].match(/^\s*/)?.[0].length ?? 0)).split("\n").length;
         }
         return {
           lenses: [{ range: new monaco.Range(line, 1, line, 1), command: { id: RUN_LENS_CMD, title: "$(play) Run", arguments: [path, mainClass] } }],

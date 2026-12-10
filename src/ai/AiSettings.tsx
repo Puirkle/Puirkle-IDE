@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ANTHROPIC_MODELS, OPENAI_PRESETS, aiReady, currentConnection, deleteConnection, guessConnectionName, sameConnection, saveConnection, setAiConfig, switchConnection, useAiConfig, type AiProvider } from "./config";
+import { ANTHROPIC_MODELS, OPENAI_PRESETS, addKey, aiReady, currentConnection, deleteConnection, deleteKey, guessConnectionName, keyInUse, keysFor, maskKey, renameKey, sameConnection, saveConnection, selectKey, setAiConfig, switchConnection, useAiConfig, type AiProvider } from "./config";
 import { ask, listModels } from "./providers";
 import { t } from "../i18n";
 import { McpSettings } from "./McpSettings";
@@ -16,7 +16,11 @@ export function AiSettings({ query }: { query: string }) {
   const [models, setModels] = useState<string[]>([]);
   const [modelErr, setModelErr] = useState<string | null>(null);
   const [test, setTest] = useState<{ state: "idle" | "busy" | "ok" | "bad"; msg?: string }>({ state: "idle" });
-  const [showKey, setShowKey] = useState(false);
+  const [shownKeys, setShownKeys] = useState<Set<string>>(new Set());
+  const [newKeyName, setNewKeyName] = useState("");
+  const [newKey, setNewKey] = useState("");
+  const [showNewKey, setShowNewKey] = useState(false);
+  const [keyMsg, setKeyMsg] = useState("");
   const p = c.provider;
 
   // Live model list from the server (Ollama tags / OpenAI-compatible /models).
@@ -138,17 +142,63 @@ export function AiSettings({ query }: { query: string }) {
           <input className="setting-input" value={c.baseUrl.ollama} spellCheck={false} onChange={(e) => setAiConfig((cur) => ({ baseUrl: { ...cur.baseUrl, ollama: e.target.value.trim() } }))} />
         </div>
       )}
-      {(p === "anthropic" || (p === "openai" && preset?.needsKey !== false)) && (
-        <div className="setting-row">
-          <span className="setting-title">AI: <b>{t("settings.ai.apiKey")}</b></span>
-          <span className="setting-desc">{t("settings.ai.apiKey.desc", { host: p === "anthropic" ? "api.anthropic.com" : c.baseUrl.openai || t("settings.ai.apiKey.serverAbove") })}</span>
-          <div style={{ display: "flex", gap: 6 }}>
-            <input className="setting-input" type={showKey ? "text" : "password"} autoComplete="off" spellCheck={false} placeholder={p === "anthropic" ? "sk-ant-…" : "sk-…"}
-              value={c.apiKey[p as "anthropic" | "openai"]} onChange={(e) => setAiConfig((cur) => ({ apiKey: { ...cur.apiKey, [p]: e.target.value.trim() } }))} />
-            <button className="btn secondary" onClick={() => setShowKey((v) => !v)}>{showKey ? t("settings.ai.hide") : t("settings.ai.show")}</button>
+      {(p === "anthropic" || (p === "openai" && preset?.needsKey !== false)) && (() => {
+        const kp = p as "anthropic" | "openai";
+        const keys = keysFor(c, kp);
+        const serverLabel = (url: string) => OPENAI_PRESETS.find((x) => x.url === url)?.label ?? url.replace(/^https?:\/\//, "").split("/")[0];
+        const toggleShown = (id: string) => setShownKeys((cur) => {
+          const next = new Set(cur);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+        const add = () => {
+          if (addKey(kp, newKeyName, newKey)) {
+            setNewKey("");
+            setNewKeyName("");
+            setShowNewKey(false);
+            setKeyMsg("");
+          } else setKeyMsg(newKey.trim() ? "This key is already saved." : "Paste a key first.");
+        };
+        return (
+          <div className="setting-row">
+            <span className="setting-title">AI: <b>API Keys</b></span>
+            <span className="setting-desc">
+              {t("settings.ai.apiKey.desc", { host: p === "anthropic" ? "api.anthropic.com" : c.baseUrl.openai || t("settings.ai.apiKey.serverAbove") })}{" "}
+              Save as many keys as you like, give each a name, and pick the one to use. Keys stay on this computer.
+            </span>
+            {keys.length > 0 && (
+              <div className="ai-keys" role="radiogroup" aria-label="Saved API keys">
+                {keys.map((k) => {
+                  const on = keyInUse(c, k);
+                  const shown = shownKeys.has(k.id);
+                  return (
+                    <div key={k.id} className={`ai-key${on ? " on" : ""}`}>
+                      <button className="ai-key-pick" role="radio" aria-checked={on} title={on ? "In use" : "Use this key"} onClick={() => selectKey(k.id)}>
+                        <i className={`codicon codicon-${on ? "pass-filled" : "circle-large-outline"}`} />
+                      </button>
+                      <input className="setting-input ai-key-name" value={k.name} spellCheck={false} aria-label="Key name" onChange={(e) => renameKey(k.id, e.target.value)} />
+                      <code className="ai-key-value" title={shown ? k.key : undefined}>{shown ? k.key : maskKey(k.key)}</code>
+                      {kp === "openai" && k.baseUrl && <span className="ai-key-server">{serverLabel(k.baseUrl)}</span>}
+                      {on ? <span className="ai-key-badge">In use</span> : <button className="btn secondary" onClick={() => selectKey(k.id)}>Use</button>}
+                      <button className="btn secondary" onClick={() => toggleShown(k.id)}>{shown ? t("settings.ai.hide") : t("settings.ai.show")}</button>
+                      <button className="btn secondary" aria-label={`Delete ${k.name}`} title="Delete this key" onClick={() => deleteKey(k.id)}><i className="codicon codicon-trash" /></button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <div className="ai-key-add">
+              <input className="setting-input ai-key-name" placeholder="Name (optional)" value={newKeyName} spellCheck={false} onChange={(e) => setNewKeyName(e.target.value)} />
+              <input className="setting-input" type={showNewKey ? "text" : "password"} autoComplete="off" spellCheck={false} placeholder={(p === "anthropic" ? "sk-ant-…" : "sk-…") + "  paste a key"}
+                value={newKey} onChange={(e) => (setNewKey(e.target.value), setKeyMsg(""))} onKeyDown={(e) => e.key === "Enter" && add()} />
+              <button className="btn secondary" onClick={() => setShowNewKey((v) => !v)}>{showNewKey ? t("settings.ai.hide") : t("settings.ai.show")}</button>
+              <button className="btn" onClick={add}><i className="codicon codicon-add" /> Add key</button>
+            </div>
+            {keyMsg && <span className="setting-desc" style={{ color: "var(--error)" }}>{keyMsg}</span>}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <div className="setting-row">
         <span className="setting-title">AI: <b>{t("settings.ai.model")}</b></span>

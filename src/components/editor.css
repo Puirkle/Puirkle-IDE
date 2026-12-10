@@ -281,6 +281,42 @@ kbd {
 }
 .setting-input:focus { outline: 1px solid var(--focus); outline-offset: -1px; }
 .setting-input.narrow { width: 90px; }
+textarea.setting-input { height: auto; padding: 6px 8px; }
+/* Read-only code snippets (MCP command and JSON): grow with their text, scroll when long, never spill. */
+.setting-code {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 640px;
+  max-height: 240px;
+  margin: 4px 0 10px;
+  padding: 8px 10px;
+  overflow: auto;
+  color: var(--fg);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  user-select: text;
+}
+.setting-code.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.setting-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Saved API keys */
+.ai-keys { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; max-width: 760px; }
+.ai-key { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; }
+.ai-key.on { border-color: var(--accent); }
+.ai-key .setting-input, .ai-key-add .setting-input { margin-top: 0; }
+.ai-key-pick { display: flex; padding: 2px; color: var(--fg-muted); background: none; border: 0; cursor: pointer; }
+.ai-key.on .ai-key-pick { color: var(--accent); }
+.ai-key-name { width: 160px; flex: none; }
+.ai-key-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--fg-muted); }
+.ai-key-server { font-size: 12px; color: var(--fg-muted); white-space: nowrap; }
+.ai-key-badge { font-size: 12px; color: var(--accent); white-space: nowrap; padding: 0 6px; }
+.ai-key-add { display: flex; align-items: center; gap: 6px; max-width: 760px; }
+.ai-key-add .setting-input:not(.ai-key-name) { flex: 1; max-width: none; }
 
 /* ---------- Overlays ---------- */
 .overlay-backdrop {

@@ -2,7 +2,7 @@
 // re-detect tools/JDKs when the window regains focus. No reload or restart needed.
 import { getState, setState, subscribe, type Settings } from "./store";
 import { lsp } from "./lsp/manager";
-import { serverSettings } from "./lsp/serverConfig";
+import { serverSettings, setLspPythonPath } from "./lsp/serverConfig";
 import { api } from "./ipc";
 
 const LSP_KEYS: (keyof Settings)[] = ["javaHome", "inlayHints", "tabSize"];
@@ -44,4 +44,20 @@ export function startLiveConfig() {
     window.dispatchEvent(new Event("puirkle:tools-changed"));
   };
   window.addEventListener("focus", () => void rescan());
+}
+
+/** Point Pyright at this Python (e.g. a project's .venv) so it sees the installed packages.
+ *  `waitFor`: a file that appears once packages are installed; Pyright is refreshed again then. */
+export function usePythonForLsp(python: string | undefined, waitFor?: string) {
+  const push = () => {
+    for (const c of lsp.runningServers()) if (c.serverId === "pyright") c.notify("workspace/didChangeConfiguration", { settings: serverSettings("pyright") });
+  };
+  if (setLspPythonPath(python && python !== "python" ? python : undefined)) push();
+  if (!waitFor) return;
+  const until = Date.now() + 10 * 60_000;
+  const poll = async () => {
+    if (await api.pathExists(waitFor).catch(() => false)) return push();
+    if (Date.now() < until) setTimeout(poll, 3000);
+  };
+  setTimeout(poll, 3000);
 }

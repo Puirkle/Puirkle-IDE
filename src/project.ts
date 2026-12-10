@@ -154,6 +154,8 @@ export async function openFolder(path?: string) {
     explorerVersion: s.explorerVersion + 1,
   }));
   updateWindowTitle();
+  // Pyright should use the project's .venv (if any), so installed packages aren't flagged as missing.
+  void Promise.all([import("./run"), import("./liveConfig")]).then(([r, l]) => r.resolvePython(dir).then((p) => l.usePythonForLsp(p)));
   await api.watchFolders([dir]).catch(() => {});
   wireActiveFolder();
   if (!fsWired) {
@@ -343,6 +345,9 @@ const TEMPLATES = [
   { label: "SQL (SQLite)", description: "main.sql with a sample table", icon: "database", value: "sql" },
   { label: "R", description: "main.R", icon: "graph", value: "r" },
   { label: "Swift", description: "main.swift", icon: "symbol-function", value: "swift" },
+  { label: "Discord bot (Python)", description: "discord.py with slash commands /ping /hello /roll; token in .env", icon: "comment-discussion", value: "discord-py" },
+  { label: "Discord bot (JavaScript)", description: "discord.js with slash commands /ping /hello /roll; token in .env", icon: "comment-discussion", value: "discord-js" },
+  { label: "Discord bot (Java)", description: "JDA + Gradle with slash commands /ping /hello /roll; token in .env", icon: "comment-discussion", value: "discord-java" },
   ...MC_TEMPLATES,
 ];
 
@@ -359,7 +364,7 @@ export async function newProject() {
   });
   if (!name) return;
   let pkg: string | undefined;
-  if (t.value === "java" || t.value === "maven" || t.value === "gradle") {
+  if (t.value === "java" || t.value === "maven" || t.value === "gradle" || t.value === "discord-java") {
     pkg = (await inputBox({ placeholder: "Package", prompt: "Base package", value: "com.example", validate: (v) => (/^[a-z_][\w]*(\.[a-z_][\w]*)*$/i.test(v) ? null : "Not a valid package name") })) ?? undefined;
     if (pkg === undefined) return;
   }
@@ -387,6 +392,8 @@ export async function newProject() {
       python: "main.py", node: "index.js", rust: "src/main.rs", go: "main.go", c: "main.c", cpp: "main.cpp", web: "index.html",
       typescript: "main.ts", react: "src/App.jsx", vue: "src/App.vue", csharp: "Program.cs", php: "index.php", ruby: "main.rb",
       lua: "main.lua", shell: "main.sh", powershell: "main.ps1", sql: "main.sql", r: "main.R", swift: "main.swift",
+      "discord-py": "bot.py", "discord-js": "index.js",
+      "discord-java": `src/main/java/${(pkg ?? "com.example").replace(/\./g, "/")}/Main.java`,
     };
     await openFile(join(dir, mainFile[t.value as string]));
     toast("info", tr("toast.created", { name }));

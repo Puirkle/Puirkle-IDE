@@ -22,6 +22,17 @@ export interface AiConfig {
   maxLines: number;
   /** Saved connections (e.g. Gemini, Groq, Claude) to switch between in the chat. */
   connections: AiConnection[];
+  /** Saved API keys, several per provider; the one in `apiKey` is the one in use. */
+  keys: AiKey[];
+}
+
+/** One saved API key. `baseUrl` is the OpenAI-compatible server it belongs to ("" for Claude). */
+export interface AiKey {
+  id: string;
+  name: string;
+  provider: "anthropic" | "openai";
+  baseUrl: string;
+  key: string;
 }
 
 /** One saved AI connection: a provider, its server and key, and the model to use. */
@@ -65,6 +76,7 @@ const defaults: AiConfig = {
   debounceMs: 350,
   maxLines: 12,
   connections: [],
+  keys: [],
 };
 
 function load(): AiConfig {
@@ -78,6 +90,7 @@ function load(): AiConfig {
       model: { ...defaults.model, ...raw.model },
       completionModel: { ...defaults.completionModel, ...raw.completionModel },
       connections: Array.isArray(raw.connections) ? raw.connections : [],
+      keys: Array.isArray(raw.keys) ? raw.keys : [],
     };
   } catch {
     return { ...defaults };
@@ -90,7 +103,19 @@ export interface AiStatus {
   error: string | null;
 }
 
-let config = load();
+let config = withKeysSaved(load());
+
+/** A key in use that is not saved yet (typed before keys could be saved, or from a saved connection) gets saved. */
+function withKeysSaved(c: AiConfig): AiConfig {
+  const keys = [...c.keys];
+  for (const p of ["anthropic", "openai"] as const) {
+    const key = c.apiKey[p];
+    if (key && !keys.some((k) => k.provider === p && k.key === key)) {
+      keys.push({ id: newKeyId(), name: p === "anthropic" ? "Claude key" : `${guessConnectionName({ ...c, provider: "openai" })} key`, provider: p, baseUrl: p === "openai" ? c.baseUrl.openai : "", key });
+    }
+  }
+  return keys.length === c.keys.length ? c : { ...c, keys };
+}
 let status: AiStatus = { busy: 0, error: null };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -99,7 +124,7 @@ export function getAiConfig() {
   return config;
 }
 export function setAiConfig(p: Partial<AiConfig> | ((c: AiConfig) => Partial<AiConfig>)) {
-  config = { ...config, ...(typeof p === "function" ? p(config) : p) };
+  config = withKeysSaved({ ...config, ...(typeof p === "function" ? p(config) : p) });
   localStorage.setItem(KEY, JSON.stringify(config));
   emit();
 }
@@ -186,5 +211,70 @@ export function switchConnection(conn: AiConnection, model = conn.model) {
       model: { ...c.model, [p]: model },
       connections: c.connections.map((x) => (x.name === conn.name ? { ...x, model } : x)),
     };
+  });
+}
+
+// ---- saved API keys ------------------------------------------------------------------------
+
+function newKeyId() {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+}
+
+/** "sk-ant-api03-abcd…wxyz" -> "sk-ant-••••••wxyz": enough to tell keys apart without showing them. */
+export function maskKey(key: string): string {
+  if (key.length <= 10) return "•".repeat(key.length);
+  const head = /^[a-z]+-(?:[a-z]+-)?/i.exec(key)?.[0] ?? key.slice(0, 3);
+  return `${head}••••••${key.slice(-4)}`;
+}
+
+/** Saved keys for a provider (all OpenAI-compatible servers together; each shows its server). */
+export function keysFor(c: AiConfig, provider: AiProvider): AiKey[] {
+  return provider === "ollama" ? [] : c.keys.filter((k) => k.provider === provider);
+}
+
+/** Is this saved key the one in use right now? */
+export function keyInUse(c: AiConfig, k: AiKey): boolean {
+  return c.apiKey[k.provider] === k.key && (k.provider === "anthropic" || !k.baseUrl || k.baseUrl === c.baseUrl.openai);
+}
+
+/** Save a new key. It is put in use when the provider has no key in use yet. Returns false for an empty or duplicate key. */
+export function addKey(provider: "anthropic" | "openai", name: string, key: string): boolean {
+  key = key.trim();
+  if (!key) return false;
+  const baseUrl = provider === "openai" ? config.baseUrl.openai : "";
+  if (config.keys.some((k) => k.provider === provider && k.key === key && k.baseUrl === baseUrl)) return false;
+  const count = keysFor(config, provider).length;
+  const label = provider === "anthropic" ? "Claude" : guessConnectionName({ ...config, provider: "openai" });
+  const entry: AiKey = { id: newKeyId(), name: name.trim() || `${label} key${count ? ` ${count + 1}` : ""}`, provider, baseUrl, key };
+  setAiConfig((c) => ({ keys: [...c.keys, entry], ...(c.apiKey[provider] ? {} : { apiKey: { ...c.apiKey, [provider]: key } }) }));
+  return true;
+}
+
+/** Use a saved key (for an OpenAI-compatible key, also its server). */
+export function selectKey(id: string) {
+  setAiConfig((c) => {
+    const k = c.keys.find((x) => x.id === id);
+    if (!k) return {};
+    return {
+      provider: k.provider,
+      apiKey: { ...c.apiKey, [k.provider]: k.key },
+      ...(k.provider === "openai" && k.baseUrl ? { baseUrl: { ...c.baseUrl, openai: k.baseUrl } } : {}),
+    };
+  });
+}
+
+export function renameKey(id: string, name: string) {
+  setAiConfig((c) => ({ keys: c.keys.map((k) => (k.id === id ? { ...k, name } : k)) }));
+}
+
+/** Delete a saved key. Deleting the key in use switches to another saved key of the same provider, or none. */
+export function deleteKey(id: string) {
+  setAiConfig((c) => {
+    const k = c.keys.find((x) => x.id === id);
+    if (!k) return {};
+    const keys = c.keys.filter((x) => x.id !== id);
+    if (!keyInUse(c, k)) return { keys };
+    const next = keys.find((x) => x.provider === k.provider && (k.provider === "anthropic" || x.baseUrl === k.baseUrl));
+    return { keys, apiKey: { ...c.apiKey, [k.provider]: next?.key ?? "" } };
   });
 }

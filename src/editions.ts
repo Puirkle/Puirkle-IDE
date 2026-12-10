@@ -39,21 +39,21 @@ const count = (ext: Record<string, number>, ...keys: string[]) => keys.reduce((n
 export const EDITIONS: Edition[] = [
   {
     id: "java", product: "Puirkle Java", short: "Java", icon: "coffee", accent: "#E8762B",
-    languages: ["java", "kotlin"], templates: ["gradle", "maven", "java", "kotlin"],
+    languages: ["java", "kotlin"], templates: ["gradle", "maven", "java", "kotlin", "discord-java"],
     tools: ["java.build", "hierarchy.type", "hierarchy.call", "java.tests", "java.deps", "todo"],
     detect: (p, e) => (p.kinds.includes("maven") || p.kinds.includes("gradle") ? 100 : 0) + count(e, "java", "kt") * 3,
     tagline: "Eclipse-grade Java with a VS Code feel",
   },
   {
     id: "python", product: "Puirkle Py", short: "Python", icon: "symbol-namespace", accent: "#4B8BBE",
-    languages: ["python"], templates: ["python"],
+    languages: ["python"], templates: ["python", "discord-py"],
     tools: ["python.env", "python.packages", "python.tests", "python.console", "hierarchy.call", "todo"],
     detect: (p, e) => (p.kinds.includes("python") ? 100 : 0) + count(e, "py") * 3,
     tagline: "Python with interpreters, packages and tests built in",
   },
   {
     id: "web", product: "Puirkle Web", short: "Web", icon: "globe", accent: "#07C3F2",
-    languages: ["javascript", "typescript", "html", "css", "scss", "sass", "less", "json", "vue", "xml"], templates: ["node", "web"],
+    languages: ["javascript", "typescript", "html", "css", "scss", "sass", "less", "json", "vue", "xml"], templates: ["node", "web", "discord-js"],
     tools: ["web.scripts", "web.packages", "web.preview", "hierarchy.call", "todo"],
     detect: (p, e) => (p.kinds.includes("npm") ? 100 : 0) + count(e, "js", "ts", "tsx", "jsx", "html", "css", "vue", "svelte") * 2,
     tagline: "JavaScript, TypeScript and the web, with live preview",

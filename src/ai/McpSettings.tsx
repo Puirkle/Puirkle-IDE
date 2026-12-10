@@ -94,10 +94,10 @@ export function McpSettings() {
             </span>
           </div>
           <span className="setting-desc" style={{ marginTop: 8 }}>Claude Code — run this in a terminal:</span>
-          <pre className="setting-input" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", fontSize: 12, margin: "4px 0" }}>{mask(claudeCmd)}</pre>
+          <pre className="setting-code wrap">{mask(claudeCmd)}</pre>
           <span className="setting-desc">Cursor, Claude Desktop, VS Code and others — add to their MCP JSON:</span>
-          <pre className="setting-input" style={{ fontSize: 12, margin: "4px 0" }}>{mask(cursorJson)}</pre>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <pre className="setting-code">{mask(cursorJson)}</pre>
+          <div className="setting-actions">
             <button className="btn" onClick={() => copy("claude", claudeCmd)}>{copied === "claude" ? "Copied" : "Copy Claude Code command"}</button>
             <button className="btn secondary" onClick={() => copy("json", cursorJson)}>{copied === "json" ? "Copied" : "Copy JSON"}</button>
             <button className="btn secondary" onClick={() => setShown((v) => !v)}>{shown ? "Hide token" : "Show token"}</button>

@@ -422,6 +422,9 @@ out/
         "swift" => {
             write(&root, "main.swift", &format!("func greet(_ name: String) -> String {{\n    return \"Hello from \\(name)!\"\n}}\n\nprint(greet(\"{name}\"))\n"))?;
         }
+        other if other.starts_with("discord-") => {
+            crate::discord::write_template(&root, other, &name, &pkg, write)?;
+        }
         other => return Err(format!("Unknown template {other}")),
     }
     Ok(root.display().to_string())

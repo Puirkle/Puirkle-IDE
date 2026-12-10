@@ -1,14 +1,15 @@
 {
   "name": "puirkle-java-ide",
   "private": true,
-  "version": "0.2.7",
+  "version": "0.2.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
     "test:ext": "rolldown src/extensions/converters.test.ts --file node_modules/.cache/puirkle-tests/converters.mjs --platform node && node node_modules/.cache/puirkle-tests/converters.mjs",
-    "test:ext-real": "rolldown scripts/ext-real-test.ts --file node_modules/.cache/puirkle-tests/ext-real.mjs --platform node && node node_modules/.cache/puirkle-tests/ext-real.mjs"
+    "test:ext-real": "rolldown scripts/ext-real-test.ts --file node_modules/.cache/puirkle-tests/ext-real.mjs --platform node && node node_modules/.cache/puirkle-tests/ext-real.mjs",
+    "test:run": "rolldown src/javaMain.test.ts --file node_modules/.cache/puirkle-tests/javaMain.mjs --platform node && node node_modules/.cache/puirkle-tests/javaMain.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

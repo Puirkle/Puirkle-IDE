@@ -9,6 +9,7 @@ mod minecraft;
 mod update;
 mod ai;
 mod mcp;
+mod discord;
 mod project;
 mod pty;
 mod runner;

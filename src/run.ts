@@ -8,6 +8,8 @@ import { saveAll } from "./workspace";
 import { quickPick } from "./dialogs";
 import { languageForPath } from "./monacoSetup";
 import { t as tr, type MessageKey } from "./i18n";
+import { javaCodeOnly, javaMainInText } from "./javaMain";
+
 
 /** `file` is the single file being run, if any (the "What went wrong" box points tool errors at it). */
 type Plan = { title: string; steps: Step[]; file?: string };
@@ -162,9 +164,35 @@ function javaConfigs(p: ProjectInfo | null): RunConfig[] {
   return (p?.imported?.run_configs ?? []).filter((c) => c.kind === "java");
 }
 
+/** The source root of a Java file: its folder minus the package folders (src/com/x/A.java with package com.x -> src). */
+async function javaSourceRoot(file: string): Promise<string> {
+  let dir = dirname(file);
+  try {
+    const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(javaCodeOnly(await api.readFile(file)))?.[1];
+    if (pkg) {
+      for (const part of pkg.split(".").reverse()) {
+        if (basename(dir).toLowerCase() !== part.toLowerCase()) return dirname(file);
+        dir = dirname(dir);
+      }
+    }
+  } catch {
+    /* unreadable: use the file's folder */
+  }
+  return dir;
+}
+
 async function pickJavaMain(file: string | null, proj: ProjectInfo): Promise<MainClass | RunConfig | null> {
   const root = getState().root ?? (file ? dirname(file) : null);
   if (!root) return null;
+  // Run always runs the open file when it has a main method, wherever it lives. Never fall back to the
+  // class that ran before (that made Run start an old file when this one was outside the source folders).
+  if (file && /\.java$/i.test(file)) {
+    const own = await api
+      .readFile(file)
+      .then((text) => javaMainInText(text, file))
+      .catch(() => null);
+    if (own) return own;
+  }
   const mains = await api.findJavaMains(root, proj.java_src_dirs);
   const configs = javaConfigs(proj);
   const inFile = file ? mains.find((m) => samePath(m.path, file)) : undefined;
@@ -174,7 +202,9 @@ async function pickJavaMain(file: string | null, proj: ProjectInfo): Promise<Mai
     return null;
   }
   if (mains.length === 1 && !configs.length) return mains[0];
-  const remembered = mains.find((m) => m.class_name === lastJavaMain);
+  // With no file open, Run repeats the last class. With a Java file open that has no main, ask instead
+  // of silently starting another file.
+  const remembered = file && /\.java$/i.test(file) ? undefined : mains.find((m) => m.class_name === lastJavaMain);
   if (remembered && !configs.length) return remembered;
   const imported = proj.imported?.main_class;
   if (imported && !configs.length) {
@@ -249,8 +279,9 @@ async function planJava(
   if (release) javac.push("--release", release);
   // Running one file: compile only it, and let javac pull in the classes it uses from the source
   // folders. A broken file this program never uses no longer stops it, and errors are about this file.
+  // The file itself is always compiled fresh, so a class file left from an earlier run is never used.
   const sources = extra.mainFile
-    ? ["-sourcepath", (srcDirs.length ? srcDirs : proj.java_src_dirs).concat(dirname(extra.mainFile)).join(";"), "-implicit:class", extra.mainFile]
+    ? ["-sourcepath", (srcDirs.length ? srcDirs : proj.java_src_dirs).concat(await javaSourceRoot(extra.mainFile)).join(";"), "-implicit:class", extra.mainFile]
     : ["@" + argfile];
   return {
     title,
@@ -374,8 +405,33 @@ export async function planRun(file: string | null, opts: { mainClass?: MainClass
   const stem = name.replace(/\.[^.]+$/, "");
   switch (lang) {
     case "python": {
-      const py = await resolvePython(root);
-      return { title: name, steps: [{ program: py, cwd: fdir, env: { ...env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" }, args: ["-u", file] }] };
+      const pyEnv = { ...env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" };
+      let py = await resolvePython(root);
+      const steps: Step[] = [];
+      // A project with requirements.txt gets its own .venv, and the packages are (re)installed
+      // whenever requirements.txt changes, so "Run" just works for things like discord.py bots.
+      const reqDir = await findUp(fdir, "requirements.txt", root);
+      if (reqDir) {
+        const venvPy = join(reqDir, ".venv", "Scripts", "python.exe");
+        if (py === "python") {
+          if (!(await api.pathExists(venvPy))) steps.push({ program: "python", cwd: reqDir, env: pyEnv, args: ["-m", "venv", ".venv"] });
+          py = venvPy;
+        }
+        if (samePath(py, venvPy)) {
+          const req = await api.readFile(join(reqDir, "requirements.txt")).catch(() => "");
+          const stamp = await api.readFile(join(reqDir, ".venv", "puirkle-requirements.txt")).catch(() => null);
+          if (req.trim() && stamp !== req) {
+            steps.push({ program: venvPy, cwd: reqDir, env: pyEnv, args: ["-m", "pip", "install", "--disable-pip-version-check", "-r", "requirements.txt"] });
+            steps.push({ program: venvPy, cwd: reqDir, env: pyEnv, args: ["-c", "import shutil; shutil.copyfile('requirements.txt', '.venv/puirkle-requirements.txt')"] });
+          }
+        }
+      }
+      if (reqDir) {
+        const stampFile = join(reqDir, ".venv", "puirkle-requirements.txt");
+        void import("./liveConfig").then((m) => m.usePythonForLsp(py, samePath(py, join(reqDir, ".venv", "Scripts", "python.exe")) ? stampFile : undefined));
+      }
+      steps.push({ program: py, cwd: fdir, env: pyEnv, args: ["-u", file] });
+      return { title: name, steps };
     }
     case "javascript":
     case "typescript": {
