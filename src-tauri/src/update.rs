@@ -58,7 +58,8 @@ pub async fn update_install(app: AppHandle, installer: Option<String>, page: Str
         let dest = std::env::temp_dir().join(url.rsplit('/').next().unwrap_or("Puirkle-IDE-setup.exe").replace("%20", " "));
         let d = dest.clone();
         tauri::async_runtime::spawn_blocking(move || download(&url, &d)).await.map_err(|e| e.to_string())??;
-        std::process::Command::new(&dest).spawn().map_err(|e| format!("could not start the installer: {e}"))?;
+        // ShellExecute (not CreateProcess) so Windows can show the admin (UAC) prompt the installer needs.
+        tauri::async_runtime::spawn_blocking(move || shell_open(&dest)).await.map_err(|e| e.to_string())??;
         app.exit(0);
         return Ok(());
     }
@@ -93,5 +94,22 @@ mod tests {
         assert!(is_newer("0.10.0", "0.9.9"));
         assert!(!is_newer("v0.2.2", "0.2.2"));
         assert!(!is_newer("0.2.1", "0.2.2"));
+    }
+}
+
+/// Start a program the way Explorer does, so a UAC prompt can appear. Errors if the user says No.
+#[cfg(windows)]
+fn shell_open(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let file = wide(path.as_os_str());
+    let verb = wide(std::ffi::OsStr::new("open"));
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) } as isize;
+    match r {
+        r if r > 32 => Ok(()),
+        5 => Err("the installer needs permission to run. Click Update again and choose Yes when Windows asks.".into()),
+        r => Err(format!("could not start the installer (Windows error {r})")),
     }
 }

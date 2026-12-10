@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "puirkle-java-ide"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "dirs",
  "flate2",
@@ -2630,6 +2630,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "trash",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 [package]
 name = "puirkle-java-ide"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2021"
 description = "Puirkle IDE"
 authors = ["Puirkle"]
@@ -26,3 +26,6 @@ parking_lot = "0.13.0"
 notify-debouncer-full = "0.8.0"
 flate2 = "1"
 sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
