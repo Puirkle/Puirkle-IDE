@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ANTHROPIC_MODELS, OPENAI_PRESETS, aiReady, setAiConfig, useAiConfig, type AiProvider } from "./config";
+import { ANTHROPIC_MODELS, OPENAI_PRESETS, aiReady, currentConnection, deleteConnection, guessConnectionName, sameConnection, saveConnection, setAiConfig, switchConnection, useAiConfig, type AiProvider } from "./config";
 import { ask, listModels } from "./providers";
 import { t } from "../i18n";
 import { McpSettings } from "./McpSettings";
@@ -12,6 +12,7 @@ const PROVIDERS: { id: AiProvider; label: string; desc: string }[] = [
 
 export function AiSettings({ query }: { query: string }) {
   const c = useAiConfig();
+  const [connName, setConnName] = useState("");
   const [models, setModels] = useState<string[]>([]);
   const [modelErr, setModelErr] = useState<string | null>(null);
   const [test, setTest] = useState<{ state: "idle" | "busy" | "ok" | "bad"; msg?: string }>({ state: "idle" });
@@ -90,6 +91,31 @@ export function AiSettings({ query }: { query: string }) {
           ))}
         </div>
         <span className="setting-desc">{PROVIDERS.find((x) => x.id === p)!.desc}</span>
+      </div>
+
+      <div className="setting-row">
+        <span className="setting-title">AI: <b>Saved connections</b></span>
+        <span className="setting-desc">Save each AI you use (for example Gemini, Groq and Claude) and switch between them from the model menu in AI Chat. Keys stay on this computer.</span>
+        {c.connections.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, margin: "6px 0" }}>
+            {c.connections.map((x) => {
+              const on = sameConnection(x, currentConnection(c));
+              return (
+                <div key={x.name} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <i className={`codicon codicon-${on ? "pass-filled" : "circle-large-outline"}`} style={{ color: on ? "var(--accent)" : "var(--fg-muted)" }} />
+                  <b>{x.name}</b>
+                  <span className="setting-desc" style={{ flex: 1, margin: 0 }}>{x.model || "no model chosen"}</span>
+                  {!on && <button className="btn secondary" onClick={() => switchConnection(x)}>Use</button>}
+                  <button className="btn secondary" aria-label={`Delete ${x.name}`} onClick={() => deleteConnection(x.name)}><i className="codicon codicon-trash" /></button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div style={{ display: "flex", gap: 6 }}>
+          <input className="setting-input" style={{ maxWidth: 220 }} placeholder={guessConnectionName(c)} value={connName} onChange={(e) => setConnName(e.target.value)} />
+          <button className="btn" onClick={() => (saveConnection(connName || guessConnectionName(c)), setConnName(""))}>Save current setup</button>
+        </div>
       </div>
 
       {p === "openai" && (

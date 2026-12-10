@@ -398,6 +398,7 @@ pub fn ide_tools() -> Value {
         tool("open_file", "Open a file in the editor, optionally at a line.", json!({ "path": path, "line": { "type": "integer" } }), &["path"]),
         tool("write_file", "Create or overwrite a whole file. When the file is open, the change is one undo step in the editor.", json!({ "path": path, "content": { "type": "string" } }), &["path", "content"]),
         tool("edit_file", "Replace one exact piece of text in a file (old_text must appear exactly once).", json!({ "path": path, "old_text": { "type": "string" }, "new_text": { "type": "string" } }), &["path", "old_text", "new_text"]),
+        tool("search_code", "Search all project files for text (or a regular expression). Returns path:line: text for each match.", json!({ "query": { "type": "string" }, "regex": { "type": "boolean" } }), &["query"]),
         tool("get_problems", "Errors and warnings the editor shows (from the language servers), for one file or all open files.", json!({ "path": { "type": "string", "description": "Optional file" } }), &[]),
         tool("run_file", "Run a file the way the Run button does (compiling if needed) and return its output and exit code. Waits up to 120 s.", json!({ "path": { "type": "string", "description": "Optional; default: the open file" } }), &[]),
     ])

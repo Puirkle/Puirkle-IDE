@@ -20,6 +20,17 @@ export interface AiConfig {
   debounceMs: number;
   /** Longest ghost-text suggestion in lines. */
   maxLines: number;
+  /** Saved connections (e.g. Gemini, Groq, Claude) to switch between in the chat. */
+  connections: AiConnection[];
+}
+
+/** One saved AI connection: a provider, its server and key, and the model to use. */
+export interface AiConnection {
+  name: string;
+  provider: AiProvider;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
 }
 
 export const OPENAI_PRESETS: { label: string; url: string; needsKey: boolean; model: string }[] = [
@@ -53,6 +64,7 @@ const defaults: AiConfig = {
   completionModel: { anthropic: "claude-haiku-5-5", openai: "", ollama: "" },
   debounceMs: 350,
   maxLines: 12,
+  connections: [],
 };
 
 function load(): AiConfig {
@@ -65,6 +77,7 @@ function load(): AiConfig {
       apiKey: { ...defaults.apiKey, ...raw.apiKey },
       model: { ...defaults.model, ...raw.model },
       completionModel: { ...defaults.completionModel, ...raw.completionModel },
+      connections: Array.isArray(raw.connections) ? raw.connections : [],
     };
   } catch {
     return { ...defaults };
@@ -125,4 +138,53 @@ export function providerLabel(c = config): string {
   if (c.provider === "anthropic") return "Claude";
   if (c.provider === "ollama") return "Ollama";
   return OPENAI_PRESETS.find((p) => p.url === c.baseUrl.openai)?.label ?? "OpenAI-compatible";
+}
+
+// ---- saved connections ---------------------------------------------------------------------
+
+/** The connection the settings describe right now. */
+export function currentConnection(c: AiConfig = config, name = ""): AiConnection {
+  const p = c.provider;
+  return {
+    name,
+    provider: p,
+    baseUrl: p === "anthropic" ? "" : c.baseUrl[p],
+    apiKey: p === "ollama" ? "" : c.apiKey[p],
+    model: c.model[p],
+  };
+}
+
+/** A short name for the current setup ("Groq", "Claude", "Ollama"). */
+export function guessConnectionName(c: AiConfig = config): string {
+  if (c.provider === "anthropic") return "Claude";
+  if (c.provider === "ollama") return "Ollama";
+  return OPENAI_PRESETS.find((x) => x.url === c.baseUrl.openai)?.label.replace(/ \(.*\)$/, "") ?? (c.baseUrl.openai.replace(/^https?:\/\//, "").split("/")[0] || "Server");
+}
+
+export function sameConnection(a: AiConnection, b: AiConnection) {
+  return a.provider === b.provider && a.baseUrl === b.baseUrl && a.apiKey === b.apiKey;
+}
+
+/** Save the current settings as a named connection (replacing one with the same name or server). */
+export function saveConnection(name: string) {
+  const conn = currentConnection(config, name.trim() || guessConnectionName());
+  setAiConfig((c) => ({ connections: [...c.connections.filter((x) => x.name !== conn.name && !sameConnection(x, conn)), conn] }));
+}
+
+export function deleteConnection(name: string) {
+  setAiConfig((c) => ({ connections: c.connections.filter((x) => x.name !== name) }));
+}
+
+/** Switch to a saved connection (and optionally a different model on it). */
+export function switchConnection(conn: AiConnection, model = conn.model) {
+  setAiConfig((c) => {
+    const p = conn.provider;
+    return {
+      provider: p,
+      baseUrl: p === "anthropic" ? c.baseUrl : { ...c.baseUrl, [p]: conn.baseUrl },
+      apiKey: p === "ollama" ? c.apiKey : { ...c.apiKey, [p]: conn.apiKey },
+      model: { ...c.model, [p]: model },
+      connections: c.connections.map((x) => (x.name === conn.name ? { ...x, model } : x)),
+    };
+  });
 }

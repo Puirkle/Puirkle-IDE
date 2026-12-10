@@ -115,6 +115,7 @@ function menus(recent: string[]): { title: string; items: Item[] }[] {
       { label: "Suggest Code Here", cmd: "ai.suggest" },
       "-",
       { label: "Open AI Chat", cmd: "ai.chat" },
+      { label: "Add Selected Code to Chat", cmd: "ai.addToChat" },
       { label: "Autocomplete On/Off", cmd: "ai.toggleInline" },
       { label: "Connect AI (API Key / Model)…", cmd: "ai.settings" },
     ] },

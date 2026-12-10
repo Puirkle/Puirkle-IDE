@@ -127,6 +127,20 @@ export function registerAi() {
     run: (ed) => aiEdit(ed as monaco.editor.IStandaloneCodeEditor),
   });
   monaco.editor.addEditorAction({
+    id: "puirkle.ai.addToChat",
+    label: "AI: Add to Chat",
+    contextMenuGroupId: "0_ai",
+    contextMenuOrder: 0,
+    run: (ed) => void import("./chatContext").then((m) => m.addSelectionToChat(ed)),
+  });
+  monaco.editor.addEditorAction({
+    id: "puirkle.ai.fixInChat",
+    label: "AI: Fix in Chat",
+    contextMenuGroupId: "0_ai",
+    contextMenuOrder: 3,
+    run: (ed) => void import("./chatContext").then((m) => m.fixInChat(ed)),
+  });
+  monaco.editor.addEditorAction({
     id: "puirkle.ai.fixFile",
     label: "AI: Fix Code",
     contextMenuGroupId: "0_ai",

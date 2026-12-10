@@ -31,18 +31,38 @@ export const IDE_TOOLS: ToolDef[] = [
   { name: "open_file", description: "Open a file in the editor, optionally at a line.", inputSchema: { type: "object", properties: { path: pathProp, line: { type: "integer" } }, required: ["path"] } },
   { name: "write_file", description: "Create or overwrite a whole file. When the file is open, the change is one undo step in the editor.", inputSchema: { type: "object", properties: { path: pathProp, content: { type: "string" } }, required: ["path", "content"] }, changes: true },
   { name: "edit_file", description: "Replace one exact piece of text in a file (old_text must appear exactly once).", inputSchema: { type: "object", properties: { path: pathProp, old_text: { type: "string" }, new_text: { type: "string" } }, required: ["path", "old_text", "new_text"] }, changes: true },
+  { name: "search_code", description: "Search all project files for text (or a regular expression). Returns path:line: text for each match.", inputSchema: { type: "object", properties: { query: { type: "string" }, regex: { type: "boolean", description: "Treat query as a regular expression" } }, required: ["query"] } },
   { name: "get_problems", description: "Errors and warnings the editor shows (from the language servers), for one file or all open files.", inputSchema: { type: "object", properties: { path: { type: "string", description: "Optional file" } } } },
   { name: "run_file", description: "Run a file the way the Run button does (compiling if needed) and return its output and exit code. Waits up to 120 s.", inputSchema: { type: "object", properties: { path: { type: "string", description: "Optional; default: the open file" } } }, changes: true },
 ];
 
 const norm = (p: string) => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 
-function resolve(p: string | undefined): string {
+function resolveExact(p: string | undefined): string {
   const root = getState().root;
   if (!p) throw new Error("path is required");
-  if (/^[a-z]:[\\/]|^[\\/]{2}|^\//i.test(p)) return p.replace(/\//g, "\\");
+  if (/^[a-z]:[\\/]|^[\\/]{2}/i.test(p)) return p.replace(/\//g, "\\");
   if (!root) throw new Error("No project folder is open; give an absolute path.");
-  return `${root}\\${p.replace(/^\.[\\/]/, "").replace(/\//g, "\\")}`;
+  return `${root}\\${p.replace(/^\.?[\\/]+/, "").replace(/\//g, "\\")}`;
+}
+
+/** The file the AI means: the exact path if it exists, else an open tab or a project file whose
+ *  path ends the same way ("Main.java", "src/Main.java"). New files keep the exact path. */
+async function resolve(p: string | undefined, mustExist = true): Promise<string> {
+  const exact = resolveExact(p);
+  if (modelFor(exact) || (await api.pathExists(exact).catch(() => false))) return exact;
+  const want = norm(p!.replace(/^\.?[\\/]+/, ""));
+  const tail = (f: string) => norm(f) === want || norm(f).endsWith("\\" + want);
+  const tab = getState().tabs.map((t) => t.id).find(tail);
+  if (tab) return tab;
+  const root = getState().root;
+  if (root) {
+    const hits = (await api.listFiles(root).catch(() => [] as string[])).filter((f) => !SKIP.test(f) && tail(f));
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) throw new Error(`"${p}" matches several files; use one of:\n${hits.slice(0, 10).join("\n")}`);
+  }
+  if (mustExist) throw new Error(`File not found: ${p}. Use list_files or search_code to find the right path.`);
+  return exact;
 }
 
 function insideWorkspace(path: string): boolean {
@@ -59,6 +79,29 @@ function modelFor(path: string) {
   return getDoc(path)?.model ?? monaco.editor.getModels().find((m) => m.uri.scheme === "file" && norm(m.uri.fsPath) === norm(path)) ?? null;
 }
 
+// ---- checkpoints: the chat records each file before the AI first changes it, so it can revert
+
+type Recorder = (path: string, before: string | null) => void;
+let recorder: Recorder | null = null;
+/** While set, every file is reported once before a tool changes it (null = it did not exist). */
+export function setChangeRecorder(r: Recorder | null) {
+  recorder = r;
+}
+async function remember(path: string) {
+  if (!recorder) return;
+  const before = modelFor(path) ? modelFor(path)!.getValue() : (await api.pathExists(path)) ? await api.readFile(path) : null;
+  recorder(path, before);
+}
+
+/** Put a file back to how it was (null: it did not exist, so remove it). Undoable when open. */
+export async function restoreFile(path: string, before: string | null) {
+  if (before === null) {
+    await api.deletePath(path);
+    return;
+  }
+  await writeText(path, before);
+}
+
 async function readText(path: string): Promise<string> {
   const m = modelFor(path);
   return m ? m.getValue() : api.readFile(path);
@@ -67,6 +110,7 @@ async function readText(path: string): Promise<string> {
 /** Write through the editor when the file is open (one undo step), else to disk. */
 async function writeText(path: string, content: string) {
   mustBeInside(path);
+  await remember(path);
   const m = modelFor(path);
   if (m) {
     m.pushStackElement();
@@ -95,7 +139,7 @@ function problemsText(path?: string): string {
 }
 
 async function runAndWait(path: string | undefined): Promise<ToolResult> {
-  const file = path ? resolve(path) : getState().active;
+  const file = path ? await resolve(path) : getState().active;
   if (!file) return { text: "No file is open to run.", isError: true };
   mustBeInside(file);
   const before = new Set(getState().runs.map((r) => r.id));
@@ -141,35 +185,36 @@ export async function callIdeTool(name: string, args: Record<string, unknown> = 
       case "list_open_files":
         return { text: s.tabs.filter((t) => /^[a-z]:\\|^\\\\/i.test(t.id)).map((t) => t.id).join("\n") || "No files are open." };
       case "list_files": {
-        const dir = str("path") ? resolve(str("path")) : s.root;
+        const dir = str("path") ? resolveExact(str("path")) : s.root;
         if (!dir) return { text: "No project folder is open.", isError: true };
         const files = (await api.listFiles(dir)).filter((f) => !SKIP.test(f));
         return { text: (files.length > 1000 ? files.slice(0, 1000).concat(`…and ${files.length - 1000} more`) : files).join("\n") || "(empty)" };
       }
       case "read_file": {
-        const p = resolve(str("path"));
+        const p = await resolve(str("path"));
         const t = await readText(p);
         return { text: t.length > 200_000 ? t.slice(0, 200_000) + "\n…(file cut at 200 000 characters)" : t };
       }
       case "open_file": {
-        const p = resolve(str("path"));
+        const p = await resolve(str("path"));
         const line = typeof args.line === "number" ? args.line : undefined;
         await openFile(p, line ? { line, col: 1 } : {});
         return { text: `Opened ${p}${line ? ` at line ${line}` : ""}.` };
       }
       case "write_file": {
-        const p = resolve(str("path"));
+        const p = await resolve(str("path"), false);
         await writeText(p, str("content") ?? "");
         return { text: `Wrote ${p} (${(str("content") ?? "").split("\n").length} lines).` };
       }
       case "edit_file": {
-        const p = resolve(str("path"));
+        const p = await resolve(str("path"));
         const oldText = str("old_text") ?? "";
         const text = await readText(p);
         const first = text.indexOf(oldText);
         if (!oldText || first < 0) return { text: "old_text was not found in the file. Read the file again and copy the text exactly.", isError: true };
         if (text.indexOf(oldText, first + 1) >= 0) return { text: "old_text appears more than once; include more surrounding lines so it is unique.", isError: true };
         mustBeInside(p);
+        await remember(p);
         const m = modelFor(p);
         if (m) {
           const start = m.getPositionAt(first);
@@ -184,8 +229,15 @@ export async function callIdeTool(name: string, args: Record<string, unknown> = 
         }
         return { text: `Edited ${p}.` };
       }
+      case "search_code": {
+        if (!s.root) return { text: "No project folder is open.", isError: true };
+        const hits = (await api.search(s.root, str("query") ?? "", args.regex === true, false, false)).filter((h) => !SKIP.test(h.path));
+        if (!hits.length) return { text: "No matches." };
+        const lines = hits.slice(0, 150).map((h) => `${h.path}:${h.line}: ${h.text.trim().slice(0, 200)}`);
+        return { text: lines.join("\n") + (hits.length > 150 ? `\n…and ${hits.length - 150} more` : "") };
+      }
       case "get_problems":
-        return { text: problemsText(str("path") ? resolve(str("path")) : undefined) };
+        return { text: problemsText(str("path") ? await resolve(str("path")) : undefined) };
       case "run_file":
         return await runAndWait(str("path"));
     }
@@ -199,6 +251,25 @@ export async function callIdeTool(name: string, args: Record<string, unknown> = 
 export function describeCall(name: string, args: Record<string, unknown>): string {
   const p = typeof args.path === "string" ? basename(args.path) : "";
   return p ? `${name} ${p}` : name;
+}
+
+/** Project rules for the AI, like Cursor: AGENTS.md, CLAUDE.md, .cursorrules, .cursor/rules, .puirkle/rules.md. */
+export async function projectRules(): Promise<string> {
+  const root = getState().root;
+  if (!root) return "";
+  const names = [".puirkle/rules.md", "AGENTS.md", ".cursorrules", "CLAUDE.md", ".github/copilot-instructions.md"];
+  const parts: string[] = [];
+  for (const n of names) {
+    const p = `${root}\\${n.replace(/\//g, "\\")}`;
+    if (await api.pathExists(p).catch(() => false)) parts.push(`From ${n}:\n${(await api.readFile(p).catch(() => "")).slice(0, 12_000)}`);
+  }
+  try {
+    for (const e of await api.listDir(`${root}\\.cursor\\rules`))
+      if (/\.(md|mdc)$/i.test(e.name)) parts.push(`From .cursor/rules/${e.name}:\n${(await api.readFile(e.path)).slice(0, 8000)}`);
+  } catch {
+    /* no folder */
+  }
+  return parts.join("\n\n").slice(0, 30_000);
 }
 
 export { languageForPath };
