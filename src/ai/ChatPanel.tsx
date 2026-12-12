@@ -7,11 +7,12 @@ import { getEditor, openFile } from "../workspace";
 import { languageForPath } from "../monacoSetup";
 import { basename } from "../ipc";
 import { addAttachment, attachmentPrompt, takePendingAsk, chipLabel, matchFiles, pasteAsReference, projectFiles, removeAttachment, takeAttachments, useAttachments, type Attachment } from "./chatContext";
-import { getState, setState } from "../store";
+import { getState, setState, useStore } from "../store";
 import { chatOnce, listModels, type ChatMsg, type ChatTool, type ToolCall } from "./providers";
 import { ANTHROPIC_MODELS, currentConnection, guessConnectionName, sameConnection, saveConnection, setAiConfig, switchConnection, useAiConfig } from "./config";
 import { callIdeTool, describeCall, IDE_TOOLS, projectRules, restoreFile, setChangeRecorder, type ToolResult } from "./ideTools";
 import { callMcpTool, getMcp, setMcpConfig, useMcp } from "./mcp";
+import { currentSessionId, deleteSession, getSession, newSession, openSession, pushHistory, setBusy, setEntries, updateSession, useChats, whenAgo, type Entry } from "./chatSessions";
 import "./chat.css";
 
 const SYSTEM = `You are the coding assistant inside Puirkle IDE, a code editor. The user is often learning to code: be clear, friendly and short.
@@ -19,12 +20,6 @@ Use the tools to look at the user's code instead of guessing: get_open_file for 
 When the user asks you to change code, change it with edit_file (small changes) or write_file (new files), then say in one or two sentences what you changed. Use run_file to check that the code works when that helps.
 When you only show code, put it in a fenced code block with the language.`;
 
-type Entry =
-  | { kind: "user"; text: string; refs?: Attachment[] }
-  | { kind: "ai"; text: string }
-  | { kind: "tool"; label: string; result?: ToolResult; state: "asking" | "running" | "done" | "denied"; call: ToolCall; server?: string }
-  | { kind: "error"; text: string }
-  | { kind: "changes"; id: string; files: { path: string; before: string | null }[]; state: "kept" | "reverting" | "reverted" };
 
 /** Tool name the model sees for an MCP tool: server__tool (letters, digits, _ and - only). */
 const mcpName = (server: string, tool: string) => `${server}__${tool}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
@@ -129,17 +124,155 @@ function ChangePreview({ call }: { call: ToolCall }) {
   return <pre className="chat-diff">{JSON.stringify(a, null, 2).slice(0, 3000)}</pre>;
 }
 
+// ------------------------------------------------------------------ chat loop
+// Runs outside the panel, so closing the panel or switching chats doesn't stop or lose a turn.
+
+/** Waiting Allow / Deny answers, by tool call id. */
+const asks = new Map<string, (r: "once" | "always" | "deny") => void>();
+const stopped = new Set<string>();
+
+export function answerAsk(callId: string, r: "once" | "always" | "deny") {
+  asks.get(callId)?.(r);
+}
+
+function stopChat(sid: string) {
+  stopped.add(sid);
+  const s = getSession(sid);
+  for (const e of s?.entries ?? []) if (e.kind === "tool" && e.state === "asking") answerAsk(e.call.id, "deny");
+}
+
+const updateTool = (sid: string, id: string, p: Partial<Extract<Entry, { kind: "tool" }>>) =>
+  setEntries(sid, (es) => es.map((e) => (e.kind === "tool" && e.call.id === id ? { ...e, ...p } : e)));
+
+async function runTool(sid: string, call: ToolCall, route: ReturnType<typeof allTools>["route"]): Promise<ToolResult> {
+  const r = route.get(call.name);
+  const label = r?.server ? `${r.server}: ${r.tool}` : describeCall(call.name, call.args);
+  setEntries(sid, (es) => [...es, { kind: "tool", label, call, server: r?.server, state: "running" }]);
+  if (!r) {
+    const res = { text: `There is no tool called ${call.name}.`, isError: true };
+    updateTool(sid, call.id, { state: "done", result: res });
+    return res;
+  }
+  const key = r.server ? `${r.server}/${r.tool}` : r.tool;
+  if (r.changes && !getMcp().config.allowed.includes(key)) {
+    updateTool(sid, call.id, { state: "asking" });
+    const answer = await new Promise<"once" | "always" | "deny">((res) => asks.set(call.id, res));
+    asks.delete(call.id);
+    if (answer === "deny") {
+      updateTool(sid, call.id, { state: "denied" });
+      return { text: "The user did not allow this.", isError: true };
+    }
+    if (answer === "always") setMcpConfig({ allowed: [...getMcp().config.allowed, key] });
+    updateTool(sid, call.id, { state: "running" });
+  }
+  const res = r.server ? await callMcpTool(r.server, r.tool, call.args) : await callIdeTool(r.tool, call.args);
+  updateTool(sid, call.id, { state: "done", result: res });
+  return res;
+}
+
+const running = new Set<string>();
+
+async function sendIn(sid: string, text: string, refs: Attachment[]) {
+  if (running.has(sid)) return;
+  running.add(sid);
+  setBusy(sid, true);
+  stopped.delete(sid);
+  if (!text.trim()) text = "Explain this code.";
+  setEntries(sid, (es) => [...es, { kind: "user", text, refs }]);
+  const file = getState().active;
+  const context = refs.length ? (await attachmentPrompt(refs)) + "\n\n" : "";
+  pushHistory(sid, { role: "user", text: context + text + (file ? `\n\n(Open file: ${file})` : "") });
+  const rules = await projectRules().catch(() => "");
+  const system = rules ? `${SYSTEM}\n\nThe project has rules for AI. Follow them:\n${rules}` : SYSTEM;
+  const changed = new Map<string, string | null>();
+  setChangeRecorder((p, before) => {
+    if (!changed.has(p)) changed.set(p, before);
+  });
+  try {
+    for (let step = 0; step < 25 && !stopped.has(sid); step++) {
+      const { tools, route } = allTools();
+      const reply = await chatOnce(system, getSession(sid)?.history ?? [], tools);
+      pushHistory(sid, { role: "assistant", text: reply.text, calls: reply.calls, raw: reply.raw, provider: reply.provider });
+      if (reply.text.trim()) setEntries(sid, (es) => [...es, { kind: "ai", text: reply.text }]);
+      if (!reply.calls.length) break;
+      const results = [];
+      for (const c of reply.calls) {
+        const r = stopped.has(sid) ? { text: "Stopped by the user.", isError: true } : await runTool(sid, c, route);
+        results.push({ id: c.id, name: c.name, text: r.text, isError: r.isError });
+      }
+      pushHistory(sid, { role: "tool", results });
+    }
+  } catch (e) {
+    setEntries(sid, (es) => [...es, { kind: "error", text: String((e as Error)?.message ?? e) }]);
+    // Drop a dangling user turn so the next message still works.
+    updateSession(sid, (s) => (s.history[s.history.length - 1]?.role === "user" ? { history: s.history.slice(0, -1) } : {}));
+  } finally {
+    setChangeRecorder(null);
+    if (changed.size)
+      setEntries(sid, (es) => [...es, { kind: "changes", id: String(Date.now()), files: [...changed].map(([path, before]) => ({ path, before })), state: "kept" }]);
+    running.delete(sid);
+    setBusy(sid, false);
+  }
+}
+
+async function revertChanges(sid: string, changeId: string) {
+  const e = getSession(sid)?.entries.find((x) => x.kind === "changes" && x.id === changeId);
+  if (!e || e.kind !== "changes") return;
+  const mark = (state: "reverting" | "reverted") =>
+    setEntries(sid, (es) => es.map((x) => (x.kind === "changes" && x.id === changeId ? { ...x, state } : x)));
+  mark("reverting");
+  for (const f of e.files) await restoreFile(f.path, f.before).catch(() => undefined);
+  mark("reverted");
+  pushHistory(
+    sid,
+    { role: "user", text: `(I reverted your changes to: ${e.files.map((f) => f.path).join(", ")}. Those files are back to how they were before.)` },
+    { role: "assistant", text: "OK, noted that the changes were reverted.", calls: [] },
+  );
+}
+
 // ------------------------------------------------------------------ panel
+
+function ChatHistory({ root, current, onClose }: { root: string | null; current: string; onClose: () => void }) {
+  const chats = useChats();
+  const mine = chats.sessions.filter((s) => s.root === root && (s.entries.length || s.id === current)).sort((a, b) => b.updated - a.updated);
+  return (
+    <div className="chat-history" role="dialog" aria-label="Chat history">
+      <div className="chat-history-head">
+        <b>Chats in this project</b>
+        <button className="icon-btn" aria-label="Close" onClick={onClose}><i className="codicon codicon-close" /></button>
+      </div>
+      {!mine.length && <p className="chat-history-empty">No saved chats yet.</p>}
+      {mine.map((s) => (
+        <div key={s.id} className={`chat-history-row${s.id === current ? " on" : ""}`}>
+          <button className="chat-history-open" onClick={() => (openSession(s.id), onClose())} title={s.title}>
+            {chats.busy.includes(s.id) ? <i className="codicon codicon-loading codicon-modifier-spin" /> : <i className="codicon codicon-comment-discussion" />}
+            <span className="chat-history-title">{s.title}</span>
+            <span className="chat-history-when">{whenAgo(s.updated)}</span>
+          </button>
+          <button className="icon-btn" aria-label={`Delete ${s.title}`} title="Delete chat" disabled={chats.busy.includes(s.id)}
+            onClick={() => {
+              if (s.id === current) newSession(root);
+              deleteSession(s.id);
+            }}>
+            <i className="codicon codicon-trash" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function ChatPanel() {
   const ai = useAiConfig();
   const mcp = useMcp();
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const chats = useChats();
+  const root = useStore((s) => s.root);
+  const sid = currentSessionId(root);
+  const session = chats.sessions.find((s) => s.id === sid);
+  const entries = session?.entries ?? [];
+  const busy = chats.busy.includes(sid);
   const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const history = useRef<ChatMsg[]>([]);
-  const stop = useRef(false);
-  const asks = useRef(new Map<string, (r: "once" | "always" | "deny") => void>());
+  const [showHistory, setShowHistory] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const attachments = useAttachments();
@@ -189,94 +322,16 @@ function ChatPanel() {
 
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [entries]);
+  }, [entries, sid]);
 
-  const update = (id: string, p: Partial<Extract<Entry, { kind: "tool" }>>) =>
-    setEntries((es) => es.map((e) => (e.kind === "tool" && e.call.id === id ? { ...e, ...p } : e)));
-
-  const ask = (call: ToolCall) => new Promise<"once" | "always" | "deny">((res) => asks.current.set(call.id, res));
-
-  async function runTool(call: ToolCall, route: ReturnType<typeof allTools>["route"]): Promise<ToolResult> {
-    const r = route.get(call.name);
-    const label = r?.server ? `${r.server}: ${r.tool}` : describeCall(call.name, call.args);
-    setEntries((es) => [...es, { kind: "tool", label, call, server: r?.server, state: "running" }]);
-    if (!r) {
-      const res = { text: `There is no tool called ${call.name}.`, isError: true };
-      update(call.id, { state: "done", result: res });
-      return res;
-    }
-    const key = r.server ? `${r.server}/${r.tool}` : r.tool;
-    if (r.changes && !getMcp().config.allowed.includes(key)) {
-      update(call.id, { state: "asking" });
-      const answer = await ask(call);
-      asks.current.delete(call.id);
-      if (answer === "deny") {
-        update(call.id, { state: "denied" });
-        return { text: "The user did not allow this.", isError: true };
-      }
-      if (answer === "always") setMcpConfig({ allowed: [...getMcp().config.allowed, key] });
-      update(call.id, { state: "running" });
-    }
-    const res = r.server ? await callMcpTool(r.server, r.tool, call.args) : await callIdeTool(r.tool, call.args);
-    update(call.id, { state: "done", result: res });
-    return res;
-  }
-
-  async function send(text: string) {
+  function send(text: string) {
     if ((!text.trim() && !attachments.length) || busy) return;
     setInput("");
     setMention(null);
-    setBusy(true);
-    stop.current = false;
-    const refs = takeAttachments();
-    if (!text.trim()) text = "Explain this code.";
-    setEntries((es) => [...es, { kind: "user", text, refs }]);
-    const file = getState().active;
-    const context = refs.length ? (await attachmentPrompt(refs)) + "\n\n" : "";
-    history.current.push({ role: "user", text: context + text + (file ? `\n\n(Open file: ${file})` : "") });
-    const rules = await projectRules().catch(() => "");
-    const system = rules ? `${SYSTEM}
-
-The project has rules for AI. Follow them:
-${rules}` : SYSTEM;
-    const changed = new Map<string, string | null>();
-    setChangeRecorder((p, before) => {
-      if (!changed.has(p)) changed.set(p, before);
-    });
-    try {
-      for (let step = 0; step < 25 && !stop.current; step++) {
-        const { tools, route } = allTools();
-        const reply = await chatOnce(system, history.current, tools);
-        history.current.push({ role: "assistant", text: reply.text, calls: reply.calls, raw: reply.raw, provider: reply.provider });
-        if (reply.text.trim()) setEntries((es) => [...es, { kind: "ai", text: reply.text }]);
-        if (!reply.calls.length) break;
-        const results = [];
-        for (const c of reply.calls) {
-          const r = stop.current ? { text: "Stopped by the user.", isError: true } : await runTool(c, route);
-          results.push({ id: c.id, name: c.name, text: r.text, isError: r.isError });
-        }
-        history.current.push({ role: "tool", results });
-      }
-    } catch (e) {
-      setEntries((es) => [...es, { kind: "error", text: String((e as Error)?.message ?? e) }]);
-      // Drop a dangling user turn so the next message still works.
-      const last = history.current[history.current.length - 1];
-      if (last?.role === "user") history.current.pop();
-    } finally {
-      setChangeRecorder(null);
-      if (changed.size)
-        setEntries((es) => [...es, { kind: "changes", id: String(Date.now()), files: [...changed].map(([path, before]) => ({ path, before })), state: "kept" }]);
-      setBusy(false);
-    }
+    void sendIn(sid, text, takeAttachments());
   }
 
-  sendRef.current = (t: string) => void send(t);
-
-  const clear = () => {
-    history.current = [];
-    setEntries([]);
-    asks.current.forEach((r) => r("deny"));
-  };
+  sendRef.current = (t: string) => send(t);
 
   if (!ai.enabled)
     return (
@@ -289,12 +344,23 @@ ${rules}` : SYSTEM;
   const mcpReady = mcp.servers.filter((s) => s.status === "ready");
   return (
     <div className="chat">
+      <div className="chat-top">
+        <button className="chat-top-title" onClick={() => setShowHistory((v) => !v)} title="Chat history" aria-expanded={showHistory}>
+          <i className="codicon codicon-history" />
+          <span>{session?.entries.length ? session.title : "New chat"}</span>
+          <i className="codicon codicon-chevron-down" />
+        </button>
+        <button className="icon-btn" title="New chat" aria-label="New chat" onClick={() => (newSession(root), setShowHistory(false), box.current?.focus())}>
+          <i className="codicon codicon-add" />
+        </button>
+      </div>
+      {showHistory && <ChatHistory root={root} current={sid} onClose={() => setShowHistory(false)} />}
       <div className="chat-list" ref={list}>
         {!entries.length && (
           <div className="chat-hello">
             <p>Ask about your code. I can read the open file, see errors, change files and run your program.</p>
             {["Explain this file", "Why doesn't this run?", "Fix the errors in this file", "Add comments to this code"].map((s) => (
-              <button key={s} className="chat-chip" onClick={() => void send(s)}>{s}</button>
+              <button key={s} className="chat-chip" onClick={() => send(s)}>{s}</button>
             ))}
           </div>
         )}
@@ -321,13 +387,7 @@ ${rules}` : SYSTEM;
                 <span>{e.state === "reverted" ? "Changes reverted" : `Changed ${e.files.length} file${e.files.length > 1 ? "s" : ""}`}</span>
                 {e.state !== "reverted" && (
                   <button className="btn secondary" disabled={e.state === "reverting" || busy} title="Put these files back the way they were before this message"
-                    onClick={async () => {
-                      setEntries((es) => es.map((x) => (x.kind === "changes" && x.id === e.id ? { ...x, state: "reverting" } : x)));
-                      for (const f of e.files) await restoreFile(f.path, f.before).catch(() => undefined);
-                      setEntries((es) => es.map((x) => (x.kind === "changes" && x.id === e.id ? { ...x, state: "reverted" } : x)));
-                      history.current.push({ role: "user", text: `(I reverted your changes to: ${e.files.map((f) => f.path).join(", ")}. Those files are back to how they were before.)` });
-                      history.current.push({ role: "assistant", text: "OK, noted that the changes were reverted.", calls: [] });
-                    }}>
+                    onClick={() => void revertChanges(sid, e.id)}>
                     <i className="codicon codicon-discard" /> Revert
                   </button>
                 )}
@@ -352,9 +412,9 @@ ${rules}` : SYSTEM;
                 </div>
                 <ChangePreview call={e.call} />
                 <div className="chat-approve-actions">
-                  <button className="btn" autoFocus onClick={() => asks.current.get(e.call.id)?.("once")}><i className="codicon codicon-check" /> Allow</button>
-                  <button className="btn secondary" onClick={() => asks.current.get(e.call.id)?.("deny")}><i className="codicon codicon-close" /> Deny</button>
-                  <button className="btn secondary" title="Don't ask again for this kind of action" onClick={() => asks.current.get(e.call.id)?.("always")}>Always allow</button>
+                  <button className="btn" autoFocus onClick={() => answerAsk(e.call.id, "once")}><i className="codicon codicon-check" /> Allow</button>
+                  <button className="btn secondary" onClick={() => answerAsk(e.call.id, "deny")}><i className="codicon codicon-close" /> Deny</button>
+                  <button className="btn secondary" title="Don't ask again for this kind of action" onClick={() => answerAsk(e.call.id, "always")}>Always allow</button>
                 </div>
               </div>
             ) :
@@ -426,7 +486,7 @@ ${rules}` : SYSTEM;
             }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              void send(input);
+              send(input);
             }
           }}
         />
@@ -457,11 +517,10 @@ ${rules}` : SYSTEM;
           <span className="chat-meta" title={mcpReady.map((s) => `${s.name}: ${s.tools.length} tools`).join("\n")}>
             {mcpReady.length ? `MCP: ${mcpReady.length} server${mcpReady.length > 1 ? "s" : ""}` : ""}
           </span>
-          <button className="icon-btn" title="New chat" aria-label="New chat" onClick={clear} disabled={busy}><i className="codicon codicon-clear-all" /></button>
           {busy ? (
-            <button className="btn secondary" onClick={() => ((stop.current = true), asks.current.forEach((r) => r("deny")))}>Stop</button>
+            <button className="btn secondary" onClick={() => stopChat(sid)}>Stop</button>
           ) : (
-            <button className="btn" disabled={!input.trim() && !attachments.length} onClick={() => void send(input)}>Send</button>
+            <button className="btn" disabled={!input.trim() && !attachments.length} onClick={() => send(input)}>Send</button>
           )}
         </div>
       </div>

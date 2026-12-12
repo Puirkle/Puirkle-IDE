@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "puirkle-java-ide"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "dirs",
  "flate2",

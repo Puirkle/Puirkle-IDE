@@ -79,3 +79,21 @@ button.chat-ref:hover { border-color: var(--accent); }
 :root[data-theme="light"] .chat-diff .add { color: #1a6b2e; }
 .chat-approve-actions { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--hair); flex-wrap: wrap; }
 .chat-approve-actions .btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; font-size: 12px; }
+
+/* chat history: title bar with the chat's name, a list of saved chats for this project */
+.chat { position: relative; }
+.chat-top { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.chat-top-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; background: none; border: 0; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+.chat-top-title:hover, .chat-top-title[aria-expanded="true"] { background: var(--bg-hover, rgba(127,127,127,.12)); }
+.chat-top-title span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-top-title .codicon { font-size: 14px; opacity: .8; }
+.chat-history { position: absolute; top: 41px; left: 8px; right: 8px; z-index: 5; max-height: 60%; overflow-y: auto; background: var(--bg-menu, var(--bg-elev)); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.3); padding: 4px; }
+.chat-history-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 6px; font-size: 12px; }
+.chat-history-empty { margin: 6px; font-size: 12px; opacity: .7; }
+.chat-history-row { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
+.chat-history-row:hover, .chat-history-row.on { background: var(--bg-hover, rgba(127,127,127,.12)); }
+.chat-history-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px; background: none; border: 0; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+.chat-history-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-history-when { opacity: .6; font-size: 11px; white-space: nowrap; }
+.chat-history-row .icon-btn { opacity: 0; }
+.chat-history-row:hover .icon-btn, .chat-history-row .icon-btn:focus-visible { opacity: 1; }

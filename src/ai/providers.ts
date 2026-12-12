@@ -209,6 +209,19 @@ const parseArgs = (a: unknown): Record<string, unknown> => {
 };
 
 /** One model turn of a chat that may call tools. */
+/** Assistant tool calls for an OpenAI-compatible server, sent back as the server gave them. */
+function openAiToolCalls(m: Extract<ChatMsg, { role: "assistant" }>, gemini: boolean): unknown[] {
+  const raw = m.provider === "openai" && Array.isArray(m.raw) ? (m.raw as Record<string, unknown>[]) : [];
+  return m.calls.map((t, i) => {
+    const r = raw.find((x) => x.id === t.id) ?? raw[i];
+    if (r) return { ...r, id: t.id, type: "function" };
+    const call: Record<string, unknown> = { id: t.id, type: "function", function: { name: t.name, arguments: JSON.stringify(t.args) } };
+    // A call Gemini didn't make (older chat, other AI): Google's documented stand-in signature.
+    if (gemini) call.extra_content = { google: { thought_signature: "skip_thought_signature_validator" } };
+    return call;
+  });
+}
+
 export async function chatOnce(system: string, history: ChatMsg[], tools: ChatTool[]): Promise<ChatReply> {
   const c = getAiConfig();
   const model = modelFor(c, false);
@@ -255,6 +268,7 @@ async function chatRaw(c: AiConfig, model: string, system: string, history: Chat
   }
 
   if (c.provider === "openai") {
+    const gemini = /generativelanguage\.googleapis\.com/.test(c.baseUrl.openai);
     const messages: unknown[] = [{ role: "system", content: system }];
     for (const m of history) {
       if (m.role === "user") messages.push({ role: "user", content: m.text });
@@ -263,7 +277,7 @@ async function chatRaw(c: AiConfig, model: string, system: string, history: Chat
         messages.push({
           role: "assistant",
           content: m.text || null,
-          ...(m.calls.length ? { tool_calls: m.calls.map((t) => ({ id: t.id, type: "function", function: { name: t.name, arguments: JSON.stringify(t.args) } })) } : {}),
+          ...(m.calls.length ? { tool_calls: openAiToolCalls(m, gemini) } : {}),
         });
     }
     const headers: Record<string, string> = { "content-type": "application/json" };
@@ -287,7 +301,8 @@ async function chatRaw(c: AiConfig, model: string, system: string, history: Chat
       name: t.function.name,
       args: parseArgs(t.function.arguments),
     }));
-    return { text: typeof msg.content === "string" ? msg.content : "", calls, provider: "openai" };
+    // Keep the tool calls exactly as sent: Gemini puts a thought_signature in them that must come back.
+    return { text: typeof msg.content === "string" ? msg.content : "", calls, raw: msg.tool_calls, provider: "openai" };
   }
 
   // Ollama
