@@ -6,6 +6,7 @@ import { TOOLCHAINS, installTool } from "../setup";
 import { SectionHeader } from "./SideBar";
 import { installRuntime, runtimeStatus, type RuntimeStatus } from "../runtimes";
 import { openLanguageSetup } from "./LanguageSetup";
+import { chooseJava } from "./JavaVersionPicker";
 
 /** Toolchains the per-user installer doesn't cover (build tools, and Swift which needs Visual Studio). */
 const EXTRA = ["maven", "gradle", "swift"];
@@ -123,13 +124,18 @@ export function LanguagesView() {
         <SectionHeader title="JAVA JDK" open={open.jdk} onToggle={() => setOpen({ ...open, jdk: !open.jdk })} />
         {open.jdk && (
           <div className="jdk-list">
-            {jdks.length === 0 && <div className="empty-hint">No JDK found. Install one above.</div>}
+            {jdks.length === 0 && <div className="empty-hint">No JDK found yet.</div>}
             {jdks.map((j, i) => (
               <label key={j.home} className="check-row" title={j.home}>
                 <input type="radio" name="jdk" checked={javaHome ? javaHome === j.home : i === 0} onChange={() => updateSettings({ javaHome: j.home })} />
                 <span>JDK {j.version} <span className="muted small">{j.vendor}</span></span>
               </label>
             ))}
+            <div className="tool-row">
+              <button className="btn small" onClick={() => void chooseJava()}>
+                <i className="codicon codicon-cloud-download" /> Download a Java version…
+              </button>
+            </div>
           </div>
         )}
       </div>

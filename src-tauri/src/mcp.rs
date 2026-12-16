@@ -376,6 +376,8 @@ pub fn mcp_disconnect(name: String) {
 struct Server {
     stop: Arc<AtomicBool>,
     port: u16,
+    /// The listener thread; joined on stop so the port is free again before a restart.
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 static SERVER: LazyLock<Mutex<Option<Server>>> = LazyLock::new(Default::default);
@@ -529,7 +531,7 @@ pub fn mcp_server_start(app: AppHandle, port: u16, token: String) -> Result<u16,
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
-    std::thread::spawn(move || {
+    let thread = std::thread::spawn(move || {
         while !stop2.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, _)) => {
@@ -542,15 +544,20 @@ pub fn mcp_server_start(app: AppHandle, port: u16, token: String) -> Result<u16,
             }
         }
     });
-    *SERVER.lock().unwrap() = Some(Server { stop, port });
+    *SERVER.lock().unwrap() = Some(Server { stop, port, thread: Some(thread) });
     Ok(port)
 }
 
 #[tauri::command]
 pub fn mcp_server_stop() {
-    if let Some(s) = SERVER.lock().unwrap().take() {
+    let old = SERVER.lock().unwrap().take();
+    if let Some(mut s) = old {
         s.stop.store(true, Ordering::SeqCst);
         let _ = s.port;
+        // Wait for the listener to close (it checks every 40 ms), so the same port can be used again.
+        if let Some(t) = s.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 

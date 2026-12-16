@@ -1,4 +1,5 @@
 import { ensureTool } from "./runtimes";
+import { chooseJava } from "./components/JavaVersionPicker";
 // One-click Run for many languages. Picks a sensible build/run command for the current file/project,
 // and runs run configurations imported from other IDEs (Eclipse, IntelliJ, VS Code, NetBeans, Visual Studio,
 // Dev-C++, Code::Blocks).
@@ -541,7 +542,19 @@ async function execute(plan: Plan | null) {
   const prev = getState().runs.find((r) => r.title === plan.title && r.running);
   if (prev) await api.procKill(prev.id);
   // Find or install every program the run needs (javac, lua, node, ...) before starting.
-  const programs = [...new Set(plan.steps.map((s) => s.program))].filter((p) => !/[\\/]/.test(p) && !["cmd", "powershell", "start"].includes(p));
+  let programs = [...new Set(plan.steps.map((s) => s.program))].filter((p) => !/[\\/]/.test(p) && !["cmd", "powershell", "start"].includes(p));
+  // Java: with no JDK on this computer, ask which version to download instead of picking one.
+  const JAVA_TOOLS = ["javac", "java", "jar", "javap", "jshell"];
+  if (programs.some((p) => JAVA_TOOLS.includes(p))) {
+    let home = javaHome();
+    if (!home) {
+      home = (await chooseJava("This program needs Java, and there's no Java on this computer yet. Puirkle downloads it for you (Eclipse Temurin, free), just for you, with no admin rights.")) ?? undefined;
+      if (!home) return;
+    }
+    // Runs find javac and java through JAVA_HOME, so nothing else needs installing.
+    for (const s of plan.steps) if (JAVA_TOOLS.includes(s.program) && !s.env?.JAVA_HOME) s.env = { ...(s.env ?? {}), JAVA_HOME: home };
+    programs = programs.filter((p) => !JAVA_TOOLS.includes(p));
+  }
   for (const p of programs) {
     if (!(await ensureTool(p))) return;
   }

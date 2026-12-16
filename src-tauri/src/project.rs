@@ -179,7 +179,7 @@ fn slug(name: &str) -> String {
 
 /// Create a new project from a template. Returns the project folder.
 #[tauri::command]
-pub fn new_project(parent: String, name: String, template: String, package: Option<String>) -> Result<String, String> {
+pub fn new_project(parent: String, name: String, template: String, package: Option<String>, java_version: Option<u32>) -> Result<String, String> {
     if name.trim().is_empty() || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
         return Err("Invalid project name".into());
     }
@@ -190,6 +190,13 @@ pub fn new_project(parent: String, name: String, template: String, package: Opti
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let pkg = package.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| "com.example".into());
     let pkg_path = pkg.replace('.', "/");
+    // Java version the user picked for this project (Maven / Gradle build files use it).
+    let jv = java_version.filter(|v| *v >= 8).unwrap_or(21);
+    let maven_java = if jv == 8 {
+        "<maven.compiler.source>1.8</maven.compiler.source>\n    <maven.compiler.target>1.8</maven.compiler.target>".to_string()
+    } else {
+        format!("<maven.compiler.release>{jv}</maven.compiler.release>")
+    };
     let java_main = format!(
         "package {pkg};\n\npublic class Main {{\n    public static void main(String[] args) {{\n        System.out.println(\"Hello from {name}!\");\n    }}\n}}\n"
     );
@@ -209,7 +216,7 @@ pub fn new_project(parent: String, name: String, template: String, package: Opti
   <artifactId>{artifact}</artifactId>
   <version>1.0-SNAPSHOT</version>
   <properties>
-    <maven.compiler.release>21</maven.compiler.release>
+    {maven_java}
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
   <dependencies>
@@ -250,7 +257,7 @@ dependencies {{
 
 java {{
     toolchain {{
-        languageVersion = JavaLanguageVersion.of(21)
+        languageVersion = JavaLanguageVersion.of({jv})
     }}
 }}
 
@@ -424,6 +431,11 @@ out/
         }
         other if other.starts_with("discord-") => {
             crate::discord::write_template(&root, other, &name, &pkg, write)?;
+            // JDA needs Java 17 or newer.
+            let gradle = root.join("build.gradle");
+            if let (Some(v), Ok(text)) = (java_version, fs::read_to_string(&gradle)) {
+                let _ = fs::write(&gradle, text.replace("JavaLanguageVersion.of(21)", &format!("JavaLanguageVersion.of({})", v.max(17))));
+            }
         }
         other => return Err(format!("Unknown template {other}")),
     }

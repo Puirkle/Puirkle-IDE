@@ -1,10 +1,72 @@
 // Settings → AI Assistant → MCP: servers the AI chat can use, and letting other AI apps use Puirkle.
-import { useState } from "react";
-import { applyServe, connectMcpServers, newServeToken, parseServers, setMcpConfig, useMcp } from "./mcp";
+import { useEffect, useState } from "react";
+import {
+  antigravityStatus, applyServe, connectAntigravity, connectMcpServers, disconnectAntigravity, importAntigravityServers,
+  newServeToken, parseServers, setMcpConfig, useMcp, type AntigravityStatus,
+} from "./mcp";
+
+/** One click to let Google Antigravity's agent use Puirkle, and to give the AI chat Antigravity's MCP servers. */
+function AntigravityRow() {
+  const m = useMcp();
+  const [st, setSt] = useState<AntigravityStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const refresh = () => antigravityStatus().then(setSt, () => setSt(null));
+  useEffect(() => {
+    void refresh();
+  }, [m.serving?.port, m.config.serve.token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const run = async (fn: () => Promise<string>) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      setNote({ ok: true, text: await fn() });
+    } catch (e) {
+      setNote({ ok: false, text: String((e as Error)?.message ?? e) });
+    }
+    await refresh();
+    setBusy(false);
+  };
+
+  return (
+    <div className="setting-row">
+      <span className="setting-title">MCP: <b>Google Antigravity</b></span>
+      <span className="setting-desc">
+        Let Antigravity's agent use Puirkle: it can see your open file and problems, edit project files and run code here, while Puirkle is open.
+        Puirkle adds itself to Antigravity's MCP settings ({st?.config || "~/.gemini/config/mcp_config.json"}) and keeps your other servers.
+      </span>
+      <div className="setting-actions" style={{ alignItems: "center" }}>
+        {st?.connected ? (
+          <>
+            <span style={{ color: "var(--ok, #3fb950)" }}><i className="codicon codicon-pass-filled" /> Connected</span>
+            {!st.up_to_date && <button className="btn" disabled={busy} onClick={() => void run(async () => (await connectAntigravity(), "Updated."))}>Update</button>}
+            <button className="btn secondary" disabled={busy} onClick={() => void run(async () => (await disconnectAntigravity(), "Puirkle was removed from Antigravity's MCP settings."))}>Disconnect</button>
+          </>
+        ) : (
+          <button className="btn" disabled={busy}
+            onClick={() => void run(async () => (await connectAntigravity(), "Done. In Antigravity, refresh its MCP servers (Manage MCP Servers) or restart it, and Puirkle's tools appear."))}>
+            Connect Antigravity
+          </button>
+        )}
+        <button className="btn secondary" disabled={busy} title="Add the MCP servers set up in Antigravity to the list above"
+          onClick={() => void run(async () => {
+            const n = await importAntigravityServers();
+            return n ? `Added ${n} server${n > 1 ? "s" : ""} from Antigravity to the AI chat.` : "No new servers in Antigravity's MCP settings.";
+          })}>
+          Use Antigravity's servers in AI Chat
+        </button>
+        {st && !st.installed && !st.connected && <span className="setting-desc">Antigravity doesn't seem to be installed on this computer.</span>}
+      </div>
+      {note && <span className="setting-desc" style={{ color: note.ok ? undefined : "var(--error)", marginTop: 6 }}>{note.text}</span>}
+    </div>
+  );
+}
 
 export function McpSettings() {
   const m = useMcp();
   const [draft, setDraft] = useState(m.config.servers);
+  // Servers added from elsewhere (Antigravity) show up in the box.
+  useEffect(() => setDraft(m.config.servers), [m.config.servers]);
   const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState("");
   let jsonError = "";
@@ -82,6 +144,7 @@ export function McpSettings() {
           </span>
         </label>
       </div>
+      <AntigravityRow />
       {m.config.serve.enabled && (
         <div className="setting-row">
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

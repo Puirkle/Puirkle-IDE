@@ -9,6 +9,7 @@ mod minecraft;
 mod update;
 mod ai;
 mod mcp;
+mod antigravity;
 mod discord;
 mod project;
 mod pty;
@@ -104,6 +105,12 @@ pub fn run() {
             runtimes::runtime_status,
             runtimes::runtime_ensure,
             runtimes::runtime_install,
+            runtimes::java_versions,
+            runtimes::java_install,
+            antigravity::antigravity_status,
+            antigravity::antigravity_connect,
+            antigravity::antigravity_disconnect,
+            antigravity::antigravity_servers,
             minecraft::mc_new_project,
             update::update_check,
             update::update_install,

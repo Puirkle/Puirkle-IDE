@@ -16,7 +16,7 @@ export interface RuntimeStatus {
 const progress = new Map<string, number>();
 let wired = false;
 
-function wire() {
+export function wireRuntimeProgress() {
   if (wired) return;
   wired = true;
   void listen<{ id: string; line: string; done: boolean; ok: boolean }>("runtime-install", ({ payload: e }) => {
@@ -30,7 +30,7 @@ function wire() {
     if (tid != null) dismissToast(tid);
     progress.delete(e.id);
     toast(e.ok ? "info" : "error", e.ok ? t("setup.ready", { what: e.line.replace(/ is ready$/, "") }) : t("setup.failed", { error: e.line }));
-    if (e.ok && e.id === "jdk") void api.detectJdks().then((jdks) => setState({ jdks }));
+    if (e.ok && e.id.startsWith("jdk")) void api.detectJdks().then((jdks) => setState({ jdks }));
     if (e.ok) window.dispatchEvent(new Event("puirkle:tools-changed"));
   });
 }
@@ -39,7 +39,7 @@ const inflight = new Map<string, Promise<boolean>>();
 
 /** Make sure `program` can run: found on this computer, or installed now. False if that failed. */
 export function ensureTool(program: string): Promise<boolean> {
-  wire();
+  wireRuntimeProgress();
   const key = program.toLowerCase();
   const running = inflight.get(key);
   if (running) return running;
@@ -62,7 +62,7 @@ export function runtimeStatus(): Promise<RuntimeStatus[]> {
 
 /** Install a runtime by id (first-run picker, Languages view). */
 export function installRuntime(id: string): Promise<boolean> {
-  wire();
+  wireRuntimeProgress();
   return api
     .runtimeInstall(id)
     .then(() => true)

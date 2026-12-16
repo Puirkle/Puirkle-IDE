@@ -71,11 +71,27 @@ pub fn bin_dirs() -> Vec<PathBuf> {
     v
 }
 
-/// The JDK we installed, for the JDK list.
-pub fn our_jdk_home() -> Option<PathBuf> {
-    let d = runtimes_dir().join("jdk");
+/// The JDK home inside a folder we unpacked one into (macOS JDKs keep it in Contents/Home).
+fn jdk_home_in(d: PathBuf) -> Option<PathBuf> {
     let home = if cfg!(target_os = "macos") { d.join("Contents").join("Home") } else { d };
     home.join("bin").join(if cfg!(windows) { "javac.exe" } else { "javac" }).is_file().then_some(home)
+}
+
+/// The JDK we installed, for the JDK list.
+pub fn our_jdk_home() -> Option<PathBuf> {
+    jdk_home_in(runtimes_dir().join("jdk"))
+}
+
+/// The other Java versions the user picked (`runtimes/jdk-17`, ...). Not on PATH: runs use them
+/// through JAVA_HOME when one is chosen.
+pub fn our_versioned_jdks() -> Vec<PathBuf> {
+    std::fs::read_dir(runtimes_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("jdk-"))
+        .filter_map(|e| jdk_home_in(e.path()))
+        .collect()
 }
 
 #[derive(Serialize, Clone)]
@@ -150,6 +166,13 @@ enum Source {
     Script { url: String, interpreter: Vec<String>, args: Vec<String> },
 }
 
+/// Eclipse Temurin (Adoptium) JDK download for this computer.
+fn temurin_url(major: u32) -> String {
+    let o = match os() { "windows" => "windows", "mac" => "mac", _ => "linux" };
+    let a = if arm() { "aarch64" } else { "x64" };
+    format!("https://api.adoptium.net/v3/binary/latest/{major}/ga/{o}/{a}/jdk/hotspot/normal/eclipse")
+}
+
 fn unsupported(name: &str, how: &str) -> String {
     format!("{name} can't be installed automatically on this system. {how}")
 }
@@ -157,12 +180,8 @@ fn unsupported(name: &str, how: &str) -> String {
 fn source(id: &str) -> Result<Source, String> {
     let win = cfg!(windows);
     Ok(match id {
-        "jdk" => {
-            let (o, ext) = match os() { "windows" => ("windows", "zip"), "mac" => ("mac", "tar.gz"), _ => ("linux", "tar.gz") };
-            let a = if arm() { "aarch64" } else { "x64" };
-            let _ = ext;
-            Source::Archive(format!("https://api.adoptium.net/v3/binary/latest/25/ga/{o}/{a}/jdk/hotspot/normal/eclipse"))
-        }
+        "jdk" => Source::Archive(temurin_url(25)),
+        v if v.starts_with("jdk-") => Source::Archive(temurin_url(v[4..].parse().map_err(|_| format!("unknown Java version {v}"))?)),
         "node" => {
             let index = fetch_json("https://nodejs.org/dist/index.json")?;
             let v = index
@@ -360,7 +379,7 @@ fn install_blocking(app: &tauri::AppHandle, rt: &Runtime) -> Result<(), String> 
     match source(rt.id)? {
         Source::Archive(url) => {
             let name = url.rsplit('/').next().unwrap_or("download");
-            let tgz = url.ends_with(".tar.gz") || url.ends_with(".tgz") || (rt.id == "jdk" && !cfg!(windows));
+            let tgz = url.ends_with(".tar.gz") || url.ends_with(".tgz") || (rt.id.starts_with("jdk") && !cfg!(windows));
             let file = dl.join(format!("{}{}", rt.id, if tgz { ".tar.gz" } else { ".zip" }));
             emit(app, rt.id, &format!("Downloading {}…", if name == "download" || name == "eclipse" { rt.name } else { name }), false, false);
             download(&url, &file)?;
@@ -414,6 +433,10 @@ fn install_blocking(app: &tauri::AppHandle, rt: &Runtime) -> Result<(), String> 
                 std::fs::copy(src, exe).map_err(|e| e.to_string())?;
             }
         }
+    }
+    // A chosen Java version isn't on PATH: check its own bin folder.
+    if rt.id.starts_with("jdk-") {
+        return jdk_home_in(target).map(|_| ()).ok_or_else(|| format!("{} was installed but javac wasn't found", rt.name));
     }
     // Check our own copy, not one found elsewhere on PATH.
     let ours = std::env::join_paths(bin_dirs().into_iter().filter(|d| d.starts_with(&target))).unwrap_or_default();
@@ -523,4 +546,52 @@ pub async fn runtime_install(app: tauri::AppHandle, id: String) -> Result<(), St
     })
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+pub struct JavaVersions {
+    /// Feature releases Adoptium has builds for, newest first.
+    available: Vec<u32>,
+    lts: Vec<u32>,
+    newest_lts: u32,
+}
+
+/// Java versions that can be downloaded (Eclipse Temurin).
+#[tauri::command]
+pub async fn java_versions() -> Result<JavaVersions, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let v = fetch_json("https://api.adoptium.net/v3/info/available_releases")?;
+        let nums = |k: &str| -> Vec<u32> {
+            let mut out: Vec<u32> = v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as u32)).collect()).unwrap_or_default();
+            out.sort_unstable_by(|a, b| b.cmp(a));
+            out
+        };
+        Ok(JavaVersions { available: nums("available_releases"), lts: nums("available_lts_releases"), newest_lts: v["most_recent_lts"].as_u64().unwrap_or(25) as u32 })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Download Java `major` (Eclipse Temurin) for this user. Returns its JDK home. Java 25 is the
+/// default JDK (on PATH); other versions go next to it and are used through JAVA_HOME.
+#[tauri::command]
+pub async fn java_install(app: tauri::AppHandle, major: u32) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if major == 25 {
+            if let Some(h) = our_jdk_home() {
+                return Ok(h.display().to_string());
+            }
+        }
+        let id: &'static str = if major == 25 { "jdk" } else { Box::leak(format!("jdk-{major}").into_boxed_str()) };
+        if let Some(h) = jdk_home_in(runtimes_dir().join(id)) {
+            return Ok(h.display().to_string());
+        }
+        let name: &'static str = Box::leak(format!("Java {major}").into_boxed_str());
+        let rt: &'static Runtime = Box::leak(Box::new(Runtime { id, name, programs: &["javac", "java"] }));
+        let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        install_one(&app, rt)?;
+        jdk_home_in(runtimes_dir().join(id)).map(|h| h.display().to_string()).ok_or_else(|| format!("Java {major} was installed but javac wasn't found"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

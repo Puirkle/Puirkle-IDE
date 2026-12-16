@@ -77,6 +77,7 @@ pub fn detect_jdks() -> Vec<Jdk> {
     if let Some(h) = crate::runtimes::our_jdk_home() {
         homes.insert(h);
     }
+    homes.extend(crate::runtimes::our_versioned_jdks());
     for pf in ["ProgramFiles", "ProgramW6432"] {
         if let Ok(p) = std::env::var(pf) {
             homes.insert(PathBuf::from(&p).join("Android").join("Android Studio").join("jbr"));

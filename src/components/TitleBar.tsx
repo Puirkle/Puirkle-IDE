@@ -9,6 +9,7 @@ import { SPACES, enterSpace, useCurrentSpace } from "../spaces";
 import { stopRun } from "../run";
 import { t } from "../i18n";
 import { openFolder } from "../project";
+import { chooseJava } from "./JavaVersionPicker";
 
 type Item = { label: string; cmd?: string; run?: () => unknown; key?: string } | "-";
 
@@ -227,7 +228,11 @@ export function TitleBar() {
         <div className="hd-chips" data-tauri-drag-region>
           <span className="chip" title={edition.tagline}>{edition.short}</span>
           {tool && <span className="chip quiet">{tool}</span>}
-          {edition.id === "java" && jdk && <span className="chip quiet">JDK {jdk.major}</span>}
+          {edition.id === "java" && (
+            <button className="chip quiet chip-btn" title={jdk ? `${jdk.home}\nClick to use or download another Java version` : "Choose a Java version to download"} onClick={() => void chooseJava()}>
+              {jdk ? `JDK ${jdk.major}` : "No JDK"}
+            </button>
+          )}
         </div>
       )}
       {(

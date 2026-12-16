@@ -4,6 +4,15 @@ import { useEffect, useState } from "react";
 import { fileIcon } from "./fileIcons";
 import { installRuntime, runtimeStatus, type RuntimeStatus } from "../runtimes";
 import { t } from "../i18n";
+import { installJava } from "./JavaVersionPicker";
+
+const JAVA_VERSIONS: { v: number; label: string }[] = [
+  { v: 25, label: "Java 25 (recommended, newest long-term)" },
+  { v: 21, label: "Java 21 (Minecraft 1.20.5 to 1.21)" },
+  { v: 17, label: "Java 17 (Minecraft 1.18 to 1.20.4, many courses)" },
+  { v: 11, label: "Java 11 (older projects)" },
+  { v: 8, label: "Java 8 (very old projects and courses)" },
+];
 
 interface Lang {
   name: string;
@@ -47,6 +56,7 @@ export function LanguageSetup() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [phase, setPhase] = useState<Phase>("pick");
   const [rows, setRows] = useState<Record<string, RowState>>({});
+  const [javaVersion, setJavaVersion] = useState(25);
 
   useEffect(() => {
     const h = () => {
@@ -99,7 +109,8 @@ export function LanguageSetup() {
       let good = true;
       for (const id of l.needs) {
         if (ok.has(id)) continue;
-        if (failed.has(id) || !(await installRuntime(id))) {
+        const installed = !failed.has(id) && (id === "jdk" ? (await installJava(javaVersion)) !== null : await installRuntime(id));
+        if (!installed) {
           failed.add(id);
           good = false;
           break;
@@ -156,6 +167,14 @@ export function LanguageSetup() {
               );
             })}
           </div>
+        )}
+        {toInstall.some((l) => l.needs.includes("jdk")) && !has("jdk") && (
+          <label className="lang-setup-java">
+            <span>Which Java version?</span>
+            <select value={javaVersion} disabled={phase !== "pick"} onChange={(e) => setJavaVersion(Number(e.target.value))}>
+              {JAVA_VERSIONS.map((j) => <option key={j.v} value={j.v}>{j.label}</option>)}
+            </select>
+          </label>
         )}
         <p className="lang-setup-note">{t("setup.note")}</p>
         <div className="modal-buttons lang-setup-buttons">

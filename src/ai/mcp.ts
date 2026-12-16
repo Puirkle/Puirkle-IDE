@@ -202,6 +202,7 @@ export async function applyServe(): Promise<void> {
     const port = await invoke<number>("mcp_server_start", { port: config.serve.port, token: config.serve.token });
     serving = { port };
     serveError = null;
+    void syncAntigravity();
   } catch (e) {
     serving = null;
     serveError = String(e);
@@ -212,6 +213,66 @@ export async function applyServe(): Promise<void> {
 export function newServeToken() {
   setMcpConfig({ serve: { ...config.serve, token: randomToken() } });
   void applyServe();
+}
+
+// ------------------------------------------------------------------ Google Antigravity
+
+export interface AntigravityStatus {
+  installed: boolean;
+  connected: boolean;
+  up_to_date: boolean;
+  config: string;
+}
+
+export const serveUrl = () => `http://127.0.0.1:${serving?.port ?? config.serve.port}/mcp`;
+
+export function antigravityStatus(): Promise<AntigravityStatus> {
+  return invoke<AntigravityStatus>("antigravity_status", { url: serveUrl(), token: config.serve.token });
+}
+
+/** Turn on Puirkle's MCP server and add it to Antigravity's MCP config. */
+export async function connectAntigravity(): Promise<void> {
+  if (!config.serve.enabled) setMcpConfig({ serve: { ...config.serve, enabled: true } });
+  await applyServe();
+  if (!serving) throw new Error(serveError ?? "Puirkle's MCP server didn't start.");
+  await invoke("antigravity_connect", { url: serveUrl(), token: config.serve.token });
+}
+
+export function disconnectAntigravity(): Promise<void> {
+  return invoke("antigravity_disconnect");
+}
+
+/** Keep Antigravity's entry right after the port or token changes. */
+async function syncAntigravity() {
+  try {
+    const st = await antigravityStatus();
+    if (st.connected && !st.up_to_date) await invoke("antigravity_connect", { url: serveUrl(), token: config.serve.token });
+  } catch {
+    /* Antigravity's config can't be read: leave it */
+  }
+}
+
+/** Add Antigravity's MCP servers to the AI chat's list (ones already there are kept). Returns how many were added. */
+export async function importAntigravityServers(): Promise<number> {
+  const theirs = await invoke<Record<string, Record<string, unknown>>>("antigravity_servers");
+  let mine: Record<string, unknown> = {};
+  try {
+    const raw = JSON.parse(config.servers || "{}");
+    mine = (raw.mcpServers ?? raw.servers ?? raw) as Record<string, unknown>;
+  } catch {
+    throw new Error("Fix the JSON in \"Servers for AI Chat\" first.");
+  }
+  let added = 0;
+  for (const [name, s] of Object.entries(theirs)) {
+    if (name in mine) continue;
+    mine[name] = s;
+    added++;
+  }
+  if (added) {
+    setMcpConfig({ servers: JSON.stringify({ mcpServers: mine }, null, 2) });
+    await connectMcpServers();
+  }
+  return added;
 }
 
 /** Start things the user turned on earlier. Called once at start-up. */

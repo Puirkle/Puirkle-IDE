@@ -30,6 +30,7 @@ import { StatusBar } from "./components/StatusBar";
 import { Overlays } from "./components/Overlays";
 import { Toasts } from "./components/Toasts";
 import { LanguageSetup } from "./components/LanguageSetup";
+import { JavaVersionPicker } from "./components/JavaVersionPicker";
 import { ToolStrip, ToolWindowHost } from "./components/ToolStrip";
 import { useEdition } from "./editions";
 import "./tools";
@@ -184,6 +185,7 @@ export function App() {
       <StatusBar />
       <Overlays />
       <LanguageSetup />
+      <JavaVersionPicker />
       <Toasts />
     </div>
   );

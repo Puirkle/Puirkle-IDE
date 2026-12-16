@@ -8,6 +8,7 @@ import { inputBox, quickPick } from "./dialogs";
 import { detectEdition, currentEdition } from "./editions";
 import { t as tr } from "./i18n";
 import { MC_TEMPLATES, newMcProject } from "./minecraft";
+import { applyProjectJava, pickJavaVersion, rememberProjectJava, useJava } from "./components/JavaVersionPicker";
 
 let fsWired = false;
 /** Folders whose "imported from …" summary was already shown this session. */
@@ -153,6 +154,8 @@ export async function openFolder(path?: string) {
     recent: [dir, ...s.recent.filter((r) => r.toLowerCase() !== dir.toLowerCase())].slice(0, 12),
     explorerVersion: s.explorerVersion + 1,
   }));
+  // The Java version this project was created with (before the Java language server starts).
+  applyProjectJava(dir);
   updateWindowTitle();
   // Pyright should use the project's .venv (if any), so installed packages aren't flagged as missing.
   void Promise.all([import("./run"), import("./liveConfig")]).then(([r, l]) => r.resolvePython(dir).then((p) => l.usePythonForLsp(p)));
@@ -324,7 +327,7 @@ export async function openFileDialog() {
 const TEMPLATES = [
   { label: "Java", description: "Plain Java project (src/, no build tool)", icon: "coffee", value: "java" },
   { label: "Java (Maven)", description: "pom.xml with JUnit 5, src/main/java", icon: "package", value: "maven" },
-  { label: "Java (Gradle)", description: "build.gradle with the application plugin, JUnit 5, Java 21 toolchain", icon: "package", value: "gradle" },
+  { label: "Java (Gradle)", description: "build.gradle with the application plugin, JUnit 5, your Java version", icon: "package", value: "gradle" },
   { label: "Kotlin", description: "src/Main.kt (kotlinc)", icon: "symbol-method", value: "kotlin" },
   { label: "Python", description: "main.py", icon: "symbol-namespace", value: "python" },
   { label: "Node.js", description: "package.json + index.js", icon: "symbol-event", value: "node" },
@@ -368,6 +371,20 @@ export async function newProject() {
     pkg = (await inputBox({ placeholder: "Package", prompt: "Base package", value: "com.example", validate: (v) => (/^[a-z_][\w]*(\.[a-z_][\w]*)*$/i.test(v) ? null : "Not a valid package name") })) ?? undefined;
     if (pkg === undefined) return;
   }
+  // Every new Java project asks which Java version it uses; it is downloaded if needed.
+  let javaVersion: number | undefined;
+  if (t.value === "java" || t.value === "maven" || t.value === "gradle" || t.value === "discord-java") {
+    const v = await pickJavaVersion({
+      title: "Which Java version for this project?",
+      reason: t.value === "discord-java"
+        ? "Discord bots (JDA) need Java 17 or newer. Puirkle downloads the version you pick if it isn't on this computer yet."
+        : "Puirkle downloads the version you pick if it isn't on this computer yet (Eclipse Temurin, free, no admin rights).",
+      min: t.value === "discord-java" ? 17 : undefined,
+      confirm: (v, have) => (have ? `Use Java ${v}` : `Use Java ${v} (download)`),
+    });
+    if (v == null) return;
+    javaVersion = v;
+  }
   const parent = (await open({ directory: true, multiple: false, title: "Choose where to create the project" })) as string | null;
   if (!parent) return;
   if (String(t.value).startsWith("mc-")) {
@@ -382,8 +399,11 @@ export async function newProject() {
     return;
   }
   try {
-    const dir = await api.newProject(parent, name.trim(), t.value as string, pkg);
+    const dir = await api.newProject(parent, name.trim(), t.value as string, pkg, javaVersion);
+    if (javaVersion) rememberProjectJava(dir, javaVersion);
     await openFolder(dir);
+    // Selected already if it's on this computer; otherwise download it now (progress in a toast).
+    if (javaVersion) void useJava(javaVersion);
     const mainFile: Record<string, string> = {
       java: `src/${(pkg ?? "com.example").replace(/\./g, "/")}/Main.java`,
       maven: `src/main/java/${(pkg ?? "com.example").replace(/\./g, "/")}/Main.java`,

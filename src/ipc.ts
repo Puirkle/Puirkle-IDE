@@ -73,6 +73,8 @@ export const api = {
   runtimeStatus: () => invoke<{ id: string; name: string; path: string | null; ours: boolean }[]>("runtime_status"),
   runtimeEnsure: (program: string) => invoke<string>("runtime_ensure", { program }),
   runtimeInstall: (id: string) => invoke<void>("runtime_install", { id }),
+  javaVersions: () => invoke<{ available: number[]; lts: number[]; newest_lts: number }>("java_versions"),
+  javaInstall: (major: number) => invoke<string>("java_install", { major }),
   writeFile: (path: string, content: string) => invoke<void>("write_file", { path, content }),
   pathExists: (path: string) => invoke<boolean>("path_exists", { path }),
   createFile: (path: string, content?: string) => invoke<void>("create_file", { path, content }),
@@ -103,8 +105,8 @@ export const api = {
   writeJavaSources: (root: string, srcDirs: string[], outFile: string) =>
     invoke<number>("write_java_sources", { root, srcDirs, outFile }),
   findJavaMains: (root: string, srcDirs: string[]) => invoke<MainClass[]>("find_java_mains", { root, srcDirs }),
-  newProject: (parent: string, name: string, template: string, pkg?: string) =>
-    invoke<string>("new_project", { parent, name, template, package: pkg }),
+  newProject: (parent: string, name: string, template: string, pkg?: string, javaVersion?: number) =>
+    invoke<string>("new_project", { parent, name, template, package: pkg, javaVersion: javaVersion ?? null }),
   detectTools: () => invoke<ToolStatus[]>("detect_tools"),
   /** Read Eclipse / IntelliJ / VS Code / NetBeans / Visual Studio / Dev-C++ / Code::Blocks / BlueJ project files. */
   importProject: (root: string) => invoke<ImportedProject>("import_project", { root }),

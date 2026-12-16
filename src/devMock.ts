@@ -1,6 +1,7 @@
 // Dev-only: lets the UI run in a plain browser (no Tauri) with a fake sample project,
 // so the interface can be previewed and tested. Never active inside the desktop app.
 const ROOT = "C:\\Demo\\HelloJava";
+const mockJdks: { home: string; version: string; major: number; vendor: string }[] = [{ home: "C:\\Program Files\\Eclipse Adoptium\\jdk-25", version: "25.0.4", major: 25, vendor: "Eclipse Adoptium" }];
 const files: Record<string, string> = {
   [`${ROOT}\\src\\com\\example\\Main.java`]: `package com.example;
 
@@ -88,7 +89,13 @@ const handlers: Record<string, (a: any) => unknown> = {
   create_file: (a) => { files[a.path] = a.content ?? ""; },
   path_exists: (a) => a.path in files || dirs.has(a.path),
   list_files: (a) => Object.keys(files).filter((f) => !a?.root || f.startsWith(a.root + "\\")),
-  detect_jdks: () => [{ home: "C:\\Program Files\\Eclipse Adoptium\\jdk-25", version: "25.0.4", major: 25, vendor: "Eclipse Adoptium" }],
+  detect_jdks: () => mockJdks,
+  java_versions: () => ({ available: [26, 25, 21, 17, 11, 8], lts: [25, 21, 17, 11, 8], newest_lts: 25 }),
+  java_install: (a) => {
+    const home = `C:\\Users\\demo\\AppData\\Local\\PuirkleIDE\\runtimes\\jdk-${a.major}`;
+    if (!mockJdks.some((j) => j.major === a.major)) mockJdks.push({ home, version: `${a.major}.0.1`, major: a.major, vendor: "Eclipse Adoptium" });
+    return home;
+  },
   detect_project: (a) => (a?.root === ROOT2 ? { kinds: ["npm"], java_src_dirs: [], maven: null, gradle: null } : { kinds: [], java_src_dirs: ["src"], maven: null, gradle: null }),
   find_java_mains: () => [{ class_name: "com.example.Main", path: `${ROOT}\\src\\com\\example\\Main.java`, line: 12 }],
   lsp_servers: () => servers,
