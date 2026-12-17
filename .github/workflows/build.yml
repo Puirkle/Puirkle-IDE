@@ -18,7 +18,7 @@ on:
         description: Which installers to build
         type: choice
         default: all
-        options: [all, macos, windows, linux]
+        options: [all, macos, macos-arm64, macos-x64, windows, linux]
       tag:
         description: Add them to this existing release (e.g. v0.2.10); empty for none
         type: string
@@ -42,7 +42,7 @@ jobs:
             [
               {"name": "windows", "os": "windows-latest", "args": "--bundles nsis,msi"},
               {"name": "macos-arm64", "os": "macos-latest", "args": "--target aarch64-apple-darwin --bundles app,dmg", "rust_target": "aarch64-apple-darwin"},
-              {"name": "macos-x64", "os": "macos-latest", "args": "--target x86_64-apple-darwin --bundles app,dmg", "rust_target": "x86_64-apple-darwin"},
+              {"name": "macos-x64", "os": "macos-15-intel", "args": "--target x86_64-apple-darwin --bundles app,dmg", "rust_target": "x86_64-apple-darwin"},
               {"name": "linux", "os": "ubuntu-22.04", "args": "--bundles deb,appimage,rpm"}
             ]
         run: echo "matrix=$(jq -c --arg only "$ONLY" '[.[] | select($only == "all" or (.name | startswith($only)))]' <<< "$ALL")" >> "$GITHUB_OUTPUT"
