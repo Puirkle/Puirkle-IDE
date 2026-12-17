@@ -3,6 +3,8 @@
 # Every installer format: Windows .exe (NSIS) and .msi, macOS .dmg and .app (Apple Silicon and Intel),
 # Linux .deb, .rpm and .AppImage. They are uploaded as workflow artifacts; pushing a tag like v0.2.0
 # also publishes a GitHub Release with all of them attached.
+# Run by hand with "platforms" to build only some of them, and "tag" (e.g. v0.2.10) to add them to
+# that existing release, for example when one platform's build has to be redone.
 name: Build
 
 on:
@@ -11,37 +13,54 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Which installers to build
+        type: choice
+        default: all
+        options: [all, macos, windows, linux]
+      tag:
+        description: Add them to this existing release (e.g. v0.2.10); empty for none
+        type: string
+        default: ""
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ inputs.tag }}-${{ inputs.platforms }}
   cancel-in-progress: true
 
 jobs:
+  # Picks the platforms to build (all of them, unless chosen when run by hand).
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          ONLY: ${{ inputs.platforms || 'all' }}
+          ALL: |
+            [
+              {"name": "windows", "os": "windows-latest", "args": "--bundles nsis,msi"},
+              {"name": "macos-arm64", "os": "macos-latest", "args": "--target aarch64-apple-darwin --bundles app,dmg", "rust_target": "aarch64-apple-darwin"},
+              {"name": "macos-x64", "os": "macos-latest", "args": "--target x86_64-apple-darwin --bundles app,dmg", "rust_target": "x86_64-apple-darwin"},
+              {"name": "linux", "os": "ubuntu-22.04", "args": "--bundles deb,appimage,rpm"}
+            ]
+        run: echo "matrix=$(jq -c --arg only "$ONLY" '[.[] | select($only == "all" or (.name | startswith($only)))]' <<< "$ALL")" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows
-            os: windows-latest
-            args: "--bundles nsis,msi"
-          - name: macos-arm64
-            os: macos-latest
-            args: "--target aarch64-apple-darwin --bundles app,dmg"
-            rust_target: aarch64-apple-darwin
-          - name: macos-x64
-            os: macos-latest
-            args: "--target x86_64-apple-darwin --bundles app,dmg"
-            rust_target: x86_64-apple-darwin
-          - name: linux
-            os: ubuntu-22.04
-            args: "--bundles deb,appimage,rpm"
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Linux system libraries
         if: runner.os == 'Linux'
@@ -74,8 +93,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: ${{ matrix.args }}
-          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('Puirkle IDE {0}', github.ref_name) || '' }}
+          tagName: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || '') }}
+          releaseName: ${{ (inputs.tag || startsWith(github.ref, 'refs/tags/v')) && format('Puirkle IDE {0}', inputs.tag || github.ref_name) || '' }}
           releaseDraft: false
 
       - uses: actions/upload-artifact@v4
