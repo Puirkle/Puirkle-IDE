@@ -4,12 +4,14 @@ import { useStore, setState } from "../store";
 import { getTool, useEdition } from "../editions";
 import { refitTerminals } from "../terminals";
 import { useAiConfig } from "../ai/config";
+import { useChats } from "../ai/chatSessions";
 
-/** The edition's tools, plus AI Chat once an AI is connected. */
+/** The edition's tools, plus AI Chat once an AI is connected or an agent (Antigravity) was used. */
 function useBeltTools(): string[] {
   const edition = useEdition();
   const ai = useAiConfig();
-  return ai.enabled ? ["ai.chat", ...edition.tools] : edition.tools;
+  const agentUsed = useChats().sessions.some((s) => s.agent);
+  return ai.enabled || agentUsed ? ["ai.chat", ...edition.tools] : edition.tools;
 }
 import "./toolstrip.css";
 

@@ -20,6 +20,10 @@ export interface ChatSession {
   updated: number;
   entries: Entry[];
   history: ChatMsg[];
+  /** An outside agent answers in this chat (e.g. "antigravity"); none = the AI set up in Settings. */
+  agent?: string;
+  /** The agent's own session id, to pick the conversation up again after a restart. */
+  agentSession?: string;
 }
 
 interface Store {

@@ -13,6 +13,7 @@ import { ANTHROPIC_MODELS, currentConnection, guessConnectionName, sameConnectio
 import { callIdeTool, describeCall, IDE_TOOLS, projectRules, restoreFile, setChangeRecorder, type ToolResult } from "./ideTools";
 import { callMcpTool, getMcp, setMcpConfig, useMcp } from "./mcp";
 import { currentSessionId, deleteSession, getSession, newSession, openSession, pushHistory, setBusy, setEntries, updateSession, useChats, whenAgo, type Entry } from "./chatSessions";
+import { AGENTS, agentById, cancelAgent, openAgentSession, promptAgent, toolContentText, type AgentSpec, type PermissionOption, type ToolCallInfo } from "./acp";
 import "./chat.css";
 
 const SYSTEM = `You are the coding assistant inside Puirkle IDE, a code editor. The user is often learning to code: be clear, friendly and short.
@@ -120,6 +121,8 @@ function ChangePreview({ call }: { call: ToolCall }) {
     );
   if (call.name === "write_file")
     return <pre className="chat-diff">{lines(a.content).map((l, k) => <div key={k} className="add">+ {l}</div>)}</pre>;
+  if (typeof a.command === "string" || Array.isArray(a.command))
+    return <pre className="chat-diff"><div>$ {Array.isArray(a.command) ? a.command.join(" ") : a.command}</div></pre>;
   if (call.name === "run_file") return <div className="chat-approve-note">Compiles and runs {typeof a.path === "string" ? basename(a.path) : "the open file"}, like the Run button.</div>;
   return <pre className="chat-diff">{JSON.stringify(a, null, 2).slice(0, 3000)}</pre>;
 }
@@ -137,6 +140,7 @@ export function answerAsk(callId: string, r: "once" | "always" | "deny") {
 
 function stopChat(sid: string) {
   stopped.add(sid);
+  if (getSession(sid)?.agent) cancelAgent(sid);
   const s = getSession(sid);
   for (const e of s?.entries ?? []) if (e.kind === "tool" && e.state === "asking") answerAsk(e.call.id, "deny");
 }
@@ -213,6 +217,134 @@ async function sendIn(sid: string, text: string, refs: Attachment[]) {
     running.delete(sid);
     setBusy(sid, false);
   }
+}
+
+// ------------------------------------------------------------------ outside agents (ACP)
+
+/** What the agent's step would do, in the form the approval card can preview. */
+function previewCall(t: ToolCallInfo): { name: string; args: Record<string, unknown> } {
+  const diff = (t.content ?? []).find((c) => c.type === "diff");
+  if (diff && diff.type === "diff")
+    return diff.oldText
+      ? { name: "edit_file", args: { path: diff.path, old_text: diff.oldText, new_text: diff.newText } }
+      : { name: "write_file", args: { path: diff.path, content: diff.newText } };
+  const raw = t.rawInput && typeof t.rawInput === "object" ? (t.rawInput as Record<string, unknown>) : {};
+  return { name: t.kind ?? "tool", args: raw };
+}
+
+/** Earlier messages of a chat, for an agent that starts without them. */
+function recap(sid: string): string {
+  const lines = (getSession(sid)?.entries ?? [])
+    .filter((e): e is Extract<Entry, { kind: "user" | "ai" }> => e.kind === "user" || e.kind === "ai")
+    .map((e) => `${e.kind === "user" ? "User" : "You"}: ${e.text}`);
+  const text = lines.join("\n\n");
+  return text.length > 8000 ? "…" + text.slice(-8000) : text;
+}
+
+async function sendToAgent(sid: string, spec: AgentSpec, text: string, refs: Attachment[]) {
+  if (running.has(sid)) return;
+  running.add(sid);
+  setBusy(sid, true);
+  stopped.delete(sid);
+  if (!text.trim()) text = "Explain this code.";
+  const earlier = recap(sid);
+  setEntries(sid, (es) => [...es, { kind: "user", text, refs }]);
+  const changed = new Map<string, string | null>();
+  setChangeRecorder((p, before) => {
+    if (!changed.has(p)) changed.set(p, before);
+  });
+  // Agent messages arrive in pieces: keep adding to the same bubble until something else comes in.
+  let streaming = false;
+  const say = (chunk: string) => {
+    if (!chunk) return;
+    const more = streaming;
+    streaming = true;
+    setEntries(sid, (es) => {
+      const last = es[es.length - 1];
+      return more && last?.kind === "ai" ? [...es.slice(0, -1), { kind: "ai", text: last.text + chunk }] : [...es, { kind: "ai", text: chunk }];
+    });
+  };
+  // Agents may reuse step ids in later turns: keep each turn's steps apart.
+  const turn = Date.now().toString(36);
+  const key = (toolCallId: string) => `${turn}:${toolCallId}`;
+  const hasTool = (id: string) => getSession(sid)?.entries.some((e) => e.kind === "tool" && e.call.id === id);
+  const showTool = (t: ToolCallInfo) => {
+    const id = key(t.toolCallId);
+    streaming = false;
+    const state = t.status === "completed" || t.status === "failed" ? "done" : "running";
+    const out = toolContentText(t.content);
+    const result = state === "done" || out ? { text: out || (t.status === "failed" ? "Failed." : "Done."), isError: t.status === "failed" } : undefined;
+    if (!hasTool(id)) {
+      const p = previewCall(t);
+      setEntries(sid, (es) => [...es, { kind: "tool", label: t.title || p.name, server: spec.name, state, result, call: { id, name: p.name, args: p.args } }]);
+    } else {
+      updateTool(sid, id, { ...(t.title ? { label: t.title } : {}), ...(t.status ? { state } : {}), ...(result ? { result } : {}) });
+    }
+  };
+  const root = getState().root;
+  try {
+    const opened = await openAgentSession(spec, sid, root, getSession(sid)?.agentSession, {
+      update: (u) => {
+        if (stopped.has(sid) && u.sessionUpdate !== "tool_call_update") return;
+        if (u.sessionUpdate === "agent_message_chunk") say((u.content as { text?: string })?.text ?? "");
+        else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") showTool(u as unknown as ToolCallInfo);
+      },
+      permission: async (t: ToolCallInfo, options: PermissionOption[]) => {
+        streaming = false;
+        if (stopped.has(sid)) return null;
+        const p = previewCall(t);
+        const id = key(t.toolCallId);
+        const call = { id, name: p.name, args: p.args };
+        if (hasTool(id)) updateTool(sid, id, { state: "asking", call, ...(t.title ? { label: t.title } : {}) });
+        else setEntries(sid, (es) => [...es, { kind: "tool", label: t.title || p.name, server: spec.name, state: "asking", call }]);
+        const answer = await new Promise<"once" | "always" | "deny">((res) => asks.set(id, res));
+        asks.delete(id);
+        const pick = (...kinds: PermissionOption["kind"][]) => kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean)?.optionId ?? null;
+        const choice = answer === "deny" ? pick("reject_once", "reject_always") : answer === "always" ? pick("allow_always", "allow_once") : pick("allow_once", "allow_always");
+        updateTool(sid, id, { state: answer === "deny" ? "denied" : "running" });
+        return choice;
+      },
+      readFile: async (path, line, limit) => {
+        const r = await callIdeTool("read_file", { path });
+        if (r.isError) throw new Error(r.text);
+        if (!line && !limit) return r.text;
+        const all = r.text.split("\n");
+        const from = Math.max(0, (line ?? 1) - 1);
+        return all.slice(from, limit ? from + limit : undefined).join("\n");
+      },
+      writeFile: async (path, content) => {
+        const r = await callIdeTool("write_file", { path, content });
+        if (r.isError) throw new Error(r.text);
+      },
+    });
+    updateSession(sid, () => ({ agentSession: opened.sessionId }));
+    const context = refs.length ? (await attachmentPrompt(refs)) + "\n\n" : "";
+    // Only a real file (not a tab like Settings or Welcome).
+    const active = getState().active;
+    const file = active && /^([a-z]:[\\/]|\\\\|\/)/i.test(active) ? active : null;
+    const before = !opened.resumed && earlier ? `(Earlier in this chat, before you joined:\n${earlier}\n)\n\n` : "";
+    const reason = await promptAgent(sid, before + context + text + (file ? `\n\n(Open file in Puirkle IDE: ${file})` : ""));
+    if (reason === "refusal") setEntries(sid, (es) => [...es, { kind: "error", text: `${spec.name} declined to answer this.` }]);
+    else if (reason === "max_tokens" || reason === "max_turn_requests") setEntries(sid, (es) => [...es, { kind: "error", text: `${spec.name} stopped early (${reason.replace(/_/g, " ")}). Say "continue" to go on.` }]);
+  } catch (e) {
+    setEntries(sid, (es) => [...es, { kind: "error", text: String((e as Error)?.message ?? e) }]);
+  } finally {
+    setChangeRecorder(null);
+    for (const e of getSession(sid)?.entries ?? []) if (e.kind === "tool" && e.state === "asking") answerAsk(e.call.id, "deny");
+    setEntries(sid, (es) => es.map((x) => (x.kind === "tool" && x.state === "running" ? { ...x, state: "done" } : x)));
+    if (changed.size)
+      setEntries(sid, (es) => [...es, { kind: "changes", id: String(Date.now()), files: [...changed].map(([path, before]) => ({ path, before })), state: "kept" }]);
+    running.delete(sid);
+    setBusy(sid, false);
+  }
+}
+
+/** Use an outside agent (or, with null, the AI from Settings) in the open chat; a chat with messages starts fresh. */
+function setChatAgent(root: string | null, sid: string, agent: string | null) {
+  const s = getSession(sid);
+  if ((s?.agent ?? null) === agent) return;
+  const target = s?.entries.length ? newSession(root) : sid;
+  updateSession(target, () => ({ agent: agent ?? undefined, agentSession: undefined }));
 }
 
 async function revertChanges(sid: string, changeId: string) {
@@ -328,16 +460,24 @@ function ChatPanel() {
     if ((!text.trim() && !attachments.length) || busy) return;
     setInput("");
     setMention(null);
-    void sendIn(sid, text, takeAttachments());
+    const agent = agentById(session?.agent);
+    void (agent ? sendToAgent(sid, agent, text, takeAttachments()) : sendIn(sid, text, takeAttachments()));
   }
 
   sendRef.current = (t: string) => send(t);
 
-  if (!ai.enabled)
+  const agent = agentById(session?.agent);
+  if (!ai.enabled && !agent)
     return (
       <div className="chat-empty">
         <p>Connect an AI to chat about your code.</p>
         <button className="btn" onClick={() => window.dispatchEvent(new Event("puirkle:open-ai-settings"))}>Set up AI</button>
+        {AGENTS.map((a) => (
+          <button key={a.id} className="btn secondary" onClick={() => setChatAgent(root, sid, a.id)}
+            title={`Chat with ${a.name}'s own agent, on your ${a.name} account`}>
+            Use {a.name}
+          </button>
+        ))}
       </div>
     );
 
@@ -358,7 +498,9 @@ function ChatPanel() {
       <div className="chat-list" ref={list}>
         {!entries.length && (
           <div className="chat-hello">
-            <p>Ask about your code. I can read the open file, see errors, change files and run your program.</p>
+            <p>{agent
+              ? `${agent.name} answers in this chat, on your own ${agent.name} account. It can read and change your project's files; Puirkle asks you before it changes anything.`
+              : "Ask about your code. I can read the open file, see errors, change files and run your program."}</p>
             {["Explain this file", "Why doesn't this run?", "Fix the errors in this file", "Add comments to this code"].map((s) => (
               <button key={s} className="chat-chip" onClick={() => send(s)}>{s}</button>
             ))}
@@ -401,13 +543,13 @@ function ChatPanel() {
               </div>
             </div>
           ) : e.kind === "error" ? (
-            <div key={i} className="chat-msg error"><i className="codicon codicon-error" /> {e.text}</div>
+            <div key={i} className="chat-msg error"><i className="codicon codicon-error" /> {inline(e.text, `err${i}`)}</div>
           ) : (
             e.state === "asking" ? (
               <div key={i} className="chat-approve" role="group" aria-label="Approve AI action">
                 <div className="chat-approve-head">
                   <i className={`codicon codicon-${e.call.name === "run_file" ? "play" : e.server ? "plug" : e.call.name === "write_file" ? "new-file" : "edit"}`} />
-                  <b>{e.server ? `Use ${e.label}` : e.call.name === "run_file" ? "Run code" : e.call.name === "write_file" ? "Write file" : "Edit file"}</b>
+                  <b>{agentById(session?.agent)?.name === e.server ? `${e.server}: ${e.label}` : e.server ? `Use ${e.label}` : e.call.name === "run_file" ? "Run code" : e.call.name === "write_file" ? "Write file" : "Edit file"}</b>
                   {typeof e.call.args.path === "string" && <span title={e.call.args.path}>{basename(e.call.args.path)}</span>}
                 </div>
                 <ChangePreview call={e.call} />
@@ -428,7 +570,7 @@ function ChatPanel() {
             </details>
           ),
         )}
-        {busy && <div className="chat-thinking"><i className="codicon codicon-loading codicon-modifier-spin" /> Thinking…</div>}
+        {busy && <div className="chat-thinking"><i className="codicon codicon-loading codicon-modifier-spin" /> {agent ? `${agent.name} is working…` : "Thinking…"}</div>}
       </div>
       <div className="chat-input">
         {mention && (
@@ -491,9 +633,11 @@ function ChatPanel() {
           }}
         />
         <div className="chat-input-bar">
-          <select className="chat-model" value={`m:${model}`} title="Model and connection" aria-label="Model"
+          <select className="chat-model" value={agent ? `a:${agent.id}` : `m:${model}`} title="Model, connection or agent" aria-label="Model"
             onChange={(e) => {
               const v = e.target.value;
+              if (v.startsWith("a:")) return setChatAgent(root, sid, v.slice(2));
+              if (agent) setChatAgent(root, sid, null);
               if (v.startsWith("m:")) return setAiConfig((c) => ({ model: { ...c.model, [c.provider]: v.slice(2) } }));
               const conn = ai.connections.find((c) => `c:${c.name}` === v);
               if (!conn) return;
@@ -502,10 +646,12 @@ function ChatPanel() {
               if (!ai.connections.some((c) => sameConnection(c, cur))) saveConnection(guessConnectionName(ai));
               switchConnection(conn);
             }}>
-            <optgroup label={ai.connections.find((c) => sameConnection(c, currentConnection(ai)))?.name ?? guessConnectionName(ai)}>
-              {!models.includes(model) && <option value={`m:${model}`}>{model || "Choose a model"}</option>}
-              {models.map((m) => <option key={m} value={`m:${m}`}>{m}</option>)}
-            </optgroup>
+            {ai.enabled && (
+              <optgroup label={ai.connections.find((c) => sameConnection(c, currentConnection(ai)))?.name ?? guessConnectionName(ai)}>
+                {!models.includes(model) && <option value={`m:${model}`}>{model || "Choose a model"}</option>}
+                {models.map((m) => <option key={m} value={`m:${m}`}>{m}</option>)}
+              </optgroup>
+            )}
             {ai.connections.filter((c) => !sameConnection(c, currentConnection(ai))).length > 0 && (
               <optgroup label="Switch to">
                 {ai.connections.filter((c) => !sameConnection(c, currentConnection(ai))).map((c) => (
@@ -513,6 +659,9 @@ function ChatPanel() {
                 ))}
               </optgroup>
             )}
+            <optgroup label="Agents (their own account)">
+              {AGENTS.map((a) => <option key={a.id} value={`a:${a.id}`}>{a.name}</option>)}
+            </optgroup>
           </select>
           <span className="chat-meta" title={mcpReady.map((s) => `${s.name}: ${s.tools.length} tools`).join("\n")}>
             {mcpReady.length ? `MCP: ${mcpReady.length} server${mcpReady.length > 1 ? "s" : ""}` : ""}

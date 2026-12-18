@@ -9,6 +9,7 @@ mod minecraft;
 mod update;
 mod ai;
 mod mcp;
+mod acp;
 mod antigravity;
 mod discord;
 mod project;
@@ -111,6 +112,10 @@ pub fn run() {
             antigravity::antigravity_connect,
             antigravity::antigravity_disconnect,
             antigravity::antigravity_servers,
+            acp::acp_find,
+            acp::acp_start,
+            acp::acp_send,
+            acp::acp_stop,
             minecraft::mc_new_project,
             update::update_check,
             update::update_install,
